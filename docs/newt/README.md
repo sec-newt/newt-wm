@@ -74,5 +74,5 @@ Real hardware (TTY session, two monitors):
 - [ ] Unplugging and replugging a zoomed monitor does not crash, and it comes back at 1x.
 - [ ] With `animations { off; }`, zoom changes are instant.
 - [ ] Fractional scale (e.g. 1.5) stays sharp at the focal point and has no seams.
-- [ ] Fractional scale 1.25x/1.5x: point under cursor and magnified pointer stay steady (sub-pixel jitter <= 0.5*(zoom-1) px is expected).
+- [ ] Fractional scale 1.25x/1.5x: point under cursor and magnified pointer stay steady. Content steps by about (zoom-1) px per physical pixel of cursor motion because the pointer is drawn on whole pixels; this is expected at every scale, not a defect.
 - [ ] Rotated output: zoom centres on the cursor.

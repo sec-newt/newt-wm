@@ -5,7 +5,7 @@ The zoomed view is centred on the cursor: the point under the cursor stays put w
 Zoom only affects what is shown on the monitor.
 Screencasts and screenshots always render unzoomed.
 
-Level `1.0` means no zoom and costs nothing.
+Level `1.0` means no zoom and costs no rendering work (the offscreen texture stays allocated after the first zoom until the output goes away).
 
 Here are the available options along with their default values.
 
@@ -26,7 +26,7 @@ zoom {
 - `zoom-in`: increase the zoom level by `step`, up to `max`.
 - `zoom-out`: decrease the zoom level by `step`, down to 1.0.
 - `zoom-reset`: return to level 1.0.
-- `set-zoom <level>`: set an exact zoom level, clamped to 1.0 through `max`.
+- `set-zoom <level>`: set an exact zoom level, clamped to 1.0 through `max`. Integers work too, e.g. `set-zoom 4`.
 
 ### Default binds
 

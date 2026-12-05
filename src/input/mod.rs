@@ -7,7 +7,8 @@ use std::time::Duration;
 use calloop::timer::{TimeoutAction, Timer};
 use input::event::gesture::GestureEventCoordinates as _;
 use niri_config::{
-    Action, Bind, Binds, Config, Key, ModKey, Modifiers, MruDirection, SwitchBinds, Trigger,
+    Action, Bind, Binds, Config, FloatOrInt, Key, ModKey, Modifiers, MruDirection, SwitchBinds,
+    Trigger,
 };
 use niri_ipc::LayoutSwitchTarget;
 use smithay::backend::input::{
@@ -2249,7 +2250,7 @@ impl State {
             Action::ZoomIn => self.zoom_action(|z, cfg| stepped_zoom(z, ZoomStep::In, cfg)),
             Action::ZoomOut => self.zoom_action(|z, cfg| stepped_zoom(z, ZoomStep::Out, cfg)),
             Action::ZoomReset => self.zoom_action(|_, _| MIN_ZOOM),
-            Action::SetZoom(level) => self.zoom_action(|_, cfg| clamp_zoom(level, cfg)),
+            Action::SetZoom(FloatOrInt(level)) => self.zoom_action(|_, cfg| clamp_zoom(level, cfg)),
             Action::ToggleOverview => {
                 self.niri.layout.toggle_overview();
                 self.niri.queue_redraw_all();
@@ -4628,6 +4629,11 @@ fn allowed_when_locked(action: &Action) -> bool {
             | Action::PowerOnMonitors
             | Action::SwitchLayout(_)
             | Action::ToggleKeyboardShortcutsInhibit
+            // Zoom only changes how the output is drawn.
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::ZoomReset
+            | Action::SetZoom(_)
     )
 }
 
@@ -4639,6 +4645,10 @@ fn allowed_during_screenshot(action: &Action) -> bool {
             | Action::Suspend
             | Action::PowerOffMonitors
             | Action::PowerOnMonitors
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::ZoomReset
+            | Action::SetZoom(_)
             // The screenshot UI can handle these.
             | Action::MoveColumnLeft
             | Action::MoveColumnLeftOrToMonitorLeft
@@ -5106,6 +5116,22 @@ mod tests {
 
     use super::*;
     use crate::animation::Clock;
+
+    #[test]
+    fn zoom_actions_allowed_when_locked_and_in_screenshot_ui() {
+        for action in [
+            Action::ZoomIn,
+            Action::ZoomOut,
+            Action::ZoomReset,
+            Action::SetZoom(FloatOrInt(2.0)),
+        ] {
+            assert!(allowed_when_locked(&action), "{action:?} when locked");
+            assert!(
+                allowed_during_screenshot(&action),
+                "{action:?} in screenshot"
+            );
+        }
+    }
 
     #[test]
     fn bindings_suppress_keys() {

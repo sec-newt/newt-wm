@@ -649,6 +649,18 @@ mod tests {
     }
 
     #[test]
+    fn set_zoom_bind_accepts_int_and_float() {
+        use crate::binds::Action;
+
+        for (text, want) in [("3", 3.0), ("2.5", 2.5)] {
+            let c = Config::parse_mem(&format!("binds {{\n Mod+Z {{ set-zoom {text}; }}\n}}"))
+                .unwrap_or_else(|e| panic!("set-zoom {text}: {e:?}"));
+            let bind = c.binds.0.first().unwrap();
+            assert_eq!(bind.action, Action::SetZoom(FloatOrInt(want)));
+        }
+    }
+
+    #[test]
     fn zoom_defaults() {
         let c = Config::parse_mem("").unwrap();
         assert_eq!(c.zoom.step, 1.0);

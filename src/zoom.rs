@@ -28,6 +28,9 @@ pub fn stepped_zoom(current: f64, step: ZoomStep, cfg: &Zoom) -> f64 {
 }
 
 pub fn clamp_zoom(level: f64, cfg: &Zoom) -> f64 {
+    if level.is_nan() {
+        return MIN_ZOOM;
+    }
     level.clamp(MIN_ZOOM, cfg.max.max(MIN_ZOOM))
 }
 
@@ -154,6 +157,17 @@ mod tests {
         assert_eq!(stepped_zoom(1.0, ZoomStep::In, &cfg), 2.0);
         assert_eq!(stepped_zoom(2.5, ZoomStep::In, &cfg), 3.0);
         assert_eq!(stepped_zoom(3.0, ZoomStep::In, &cfg), 3.0);
+    }
+
+    #[test]
+    fn clamp_handles_non_finite_input() {
+        let cfg = Zoom {
+            step: 1.0,
+            max: 10.0,
+        };
+        assert_eq!(clamp_zoom(f64::NAN, &cfg), 1.0);
+        assert_eq!(clamp_zoom(f64::INFINITY, &cfg), cfg.max);
+        assert_eq!(clamp_zoom(f64::NEG_INFINITY, &cfg), 1.0);
     }
 
     #[test]

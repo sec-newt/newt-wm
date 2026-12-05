@@ -4282,7 +4282,9 @@ impl Niri {
         state.zoom_offscreen_data.replace(None);
 
         let zoom = state.zoom.current();
-        if ctx.target != RenderTarget::Output || zoom <= MIN_ZOOM {
+        // Written so that a NaN level also skips zooming.
+        #[allow(clippy::neg_cmp_op_on_partial_ord)]
+        if ctx.target != RenderTarget::Output || !(zoom > MIN_ZOOM) {
             return false;
         }
 

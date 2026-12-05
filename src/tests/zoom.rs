@@ -1,4 +1,5 @@
 use niri_config::binds::Action;
+use niri_config::FloatOrInt;
 
 use super::*;
 
@@ -21,7 +22,8 @@ fn zoom_actions_step_and_reset() {
 fn set_zoom_is_clamped() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
-    f.niri_state().do_action(Action::SetZoom(50.0), false);
+    f.niri_state()
+        .do_action(Action::SetZoom(FloatOrInt(50.0)), false);
     f.niri_complete_animations();
     let o = f.niri_output(1);
     assert_eq!(f.niri().output_state[&o].zoom.current(), 10.0);
@@ -72,7 +74,7 @@ fn ipc_zoom_actions_round_trip() {
     use niri_config::binds::Action as C;
     assert_eq!(
         C::from(niri_ipc::Action::SetZoom { level: 2.5 }),
-        C::SetZoom(2.5)
+        C::SetZoom(FloatOrInt(2.5))
     );
     assert_eq!(C::from(niri_ipc::Action::ZoomIn {}), C::ZoomIn);
 }

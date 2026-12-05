@@ -14,7 +14,7 @@ use smithay::input::keyboard::xkb::{keysym_from_name, KEYSYM_CASE_INSENSITIVE, K
 use smithay::input::keyboard::Keysym;
 
 use crate::recent_windows::{MruDirection, MruFilter, MruScope};
-use crate::utils::{expect_only_children, MergeWith};
+use crate::utils::{expect_only_children, FloatOrInt, MergeWith};
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Binds(pub Vec<Bind>);
@@ -362,7 +362,7 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ZoomReset,
-    SetZoom(#[knuffel(argument)] f64),
+    SetZoom(#[knuffel(argument)] FloatOrInt<1, 100>),
     ToggleOverview,
     OpenOverview,
     CloseOverview,
@@ -701,7 +701,7 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::ZoomIn {} => Self::ZoomIn,
             niri_ipc::Action::ZoomOut {} => Self::ZoomOut,
             niri_ipc::Action::ZoomReset {} => Self::ZoomReset,
-            niri_ipc::Action::SetZoom { level } => Self::SetZoom(level),
+            niri_ipc::Action::SetZoom { level } => Self::SetZoom(FloatOrInt(level)),
             niri_ipc::Action::ToggleOverview {} => Self::ToggleOverview,
             niri_ipc::Action::OpenOverview {} => Self::OpenOverview,
             niri_ipc::Action::CloseOverview {} => Self::CloseOverview,

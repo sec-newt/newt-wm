@@ -305,8 +305,7 @@ animations {
 }
 
 // Built-in screen magnifier, centred on the cursor and zoomed per output.
-// Find more information on the wiki:
-// https://niri-wm.github.io/niri/Configuration:-Zoom
+// See docs/wiki/Configuration:-Zoom.md in the newt-wm repository for details.
 /-zoom {
     // How much each zoom-in or zoom-out changes the level.
     // step 1.0

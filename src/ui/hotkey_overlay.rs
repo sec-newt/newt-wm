@@ -258,6 +258,8 @@ fn collect_actions(config: &Config) -> Vec<&Action> {
         &Action::ToggleWindowFloating,
         &Action::SwitchFocusBetweenFloatingAndTiling,
         &Action::ToggleOverview,
+        &Action::ZoomIn,
+        &Action::ZoomOut,
     ]);
 
     // Screenshot is not as important, can omit if not bound.
