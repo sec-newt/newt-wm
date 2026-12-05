@@ -76,3 +76,21 @@ fn ipc_zoom_actions_round_trip() {
     );
     assert_eq!(C::from(niri_ipc::Action::ZoomIn {}), C::ZoomIn);
 }
+
+#[test]
+fn zoom_action_refreshes_focal_after_output_readd() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    f.add_output(2, (1280, 720));
+    f.niri_move_pointer_to_output(2);
+    let o2 = f.niri_output(2);
+    f.niri().remove_output(&o2);
+    f.add_output(2, (1280, 720));
+    // The cursor has not moved since the re-add, so the fresh state has a stale focal.
+    f.niri_state().do_action(Action::ZoomIn, false);
+    let o2 = f.niri_output(2);
+    let state = &f.niri().output_state[&o2];
+    assert_eq!(state.zoom.target(), 2.0);
+    let focal = state.zoom.focal();
+    assert_eq!((focal.x, focal.y), (640., 360.));
+}

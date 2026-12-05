@@ -2391,6 +2391,10 @@ impl State {
     }
 
     fn zoom_action(&mut self, new_level: impl FnOnce(f64, &niri_config::Zoom) -> f64) {
+        // The focal point is only updated on cursor movement; refresh it so that a fresh output
+        // state (startup, hot-plug) zooms towards the cursor rather than the top-left corner.
+        self.niri.update_zoom_focal();
+
         let Some(output) = self.niri.zoom_output_for_action() else {
             return;
         };
