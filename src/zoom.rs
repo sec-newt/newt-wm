@@ -1,9 +1,13 @@
 //! Built-in screen magnifier: zoom math and per-output state.
 
+use std::borrow::Cow;
+
 use niri_config::Zoom;
+use smithay::backend::renderer::element::RenderElementStates;
 use smithay::utils::{Logical, Point};
 
 use crate::animation::{Animation, Clock};
+use crate::render_helpers::offscreen::OffscreenData;
 
 /// Lowest zoom level; 1.0 means no zoom.
 pub const MIN_ZOOM: f64 = 1.0;
@@ -34,6 +38,30 @@ pub fn map_to_screen(
     zoom: f64,
 ) -> Point<f64, Logical> {
     focal + (p - focal).upscale(zoom)
+}
+
+/// Merges the states of elements drawn inside the zoom offscreen into the output's states.
+///
+/// Elements rendered into the offscreen don't appear in the output's own render states, so
+/// without this their surfaces would look invisible and stop receiving frame callbacks. The
+/// contents only count when the offscreen itself was presented on the output.
+pub fn merge_offscreen_states<'a>(
+    output_states: &'a RenderElementStates,
+    data: Option<&OffscreenData>,
+) -> Cow<'a, RenderElementStates> {
+    let Some(data) = data else {
+        return Cow::Borrowed(output_states);
+    };
+    if !output_states.element_was_presented(data.id.clone()) {
+        return Cow::Borrowed(output_states);
+    }
+
+    let mut merged = output_states.clone();
+    for (id, state) in &data.states.states {
+        // Keep the output's own state for anything that was also drawn directly on it.
+        merged.states.entry(id.clone()).or_insert(*state);
+    }
+    Cow::Owned(merged)
 }
 
 /// Per-output zoom state.
@@ -111,6 +139,10 @@ impl OutputZoom {
 mod tests {
     use std::time::Duration;
 
+    use smithay::backend::renderer::element::{
+        Id, RenderElementPresentationState, RenderElementState,
+    };
+
     use super::*;
 
     #[test]
@@ -176,5 +208,41 @@ mod tests {
         z.set_target(3.0, clock, anim);
         assert_eq!(z.current(), 3.0);
         assert!(!z.are_animations_ongoing());
+    }
+
+    fn presented() -> RenderElementState {
+        RenderElementState {
+            visible_area: 1,
+            presentation_state: RenderElementPresentationState::Rendering { reason: None },
+            needs_capture: false,
+        }
+    }
+
+    #[test]
+    fn merged_states_include_offscreen_contents() {
+        let window = Id::new();
+        let offscreen = Id::new();
+        let mut inner = RenderElementStates::default();
+        inner.states.insert(window.clone(), presented());
+        let mut outer = RenderElementStates::default();
+        outer.states.insert(offscreen.clone(), presented());
+        let data = OffscreenData {
+            id: offscreen.clone(),
+            states: inner,
+        };
+
+        let merged = merge_offscreen_states(&outer, Some(&data));
+        assert!(merged.element_was_presented(window.clone()));
+        assert!(merged.element_was_presented(offscreen.clone()));
+
+        // An offscreen that wasn't presented must not leak its contents.
+        let empty = RenderElementStates::default();
+        assert!(!merge_offscreen_states(&empty, Some(&data)).element_was_presented(window.clone()));
+
+        // Without offscreen data the output states are passed through untouched.
+        assert!(matches!(
+            merge_offscreen_states(&outer, None),
+            Cow::Borrowed(_)
+        ));
     }
 }
