@@ -54,6 +54,7 @@ use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
 use crate::utils::spawning::{spawn, spawn_sh};
 use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
+use crate::zoom::{clamp_zoom, stepped_zoom, ZoomStep, MIN_ZOOM};
 
 pub mod backend_ext;
 pub mod move_grab;
@@ -2245,6 +2246,10 @@ impl State {
             Action::StopCast(session_id) => {
                 self.niri.stop_cast(CastSessionId::from(session_id));
             }
+            Action::ZoomIn => self.zoom_action(|z, cfg| stepped_zoom(z, ZoomStep::In, cfg)),
+            Action::ZoomOut => self.zoom_action(|z, cfg| stepped_zoom(z, ZoomStep::Out, cfg)),
+            Action::ZoomReset => self.zoom_action(|_, _| MIN_ZOOM),
+            Action::SetZoom(level) => self.zoom_action(|_, cfg| clamp_zoom(level, cfg)),
             Action::ToggleOverview => {
                 self.niri.layout.toggle_overview();
                 self.niri.queue_redraw_all();
@@ -2383,6 +2388,23 @@ impl State {
                 }
             }
         }
+    }
+
+    fn zoom_action(&mut self, new_level: impl FnOnce(f64, &niri_config::Zoom) -> f64) {
+        let Some(output) = self.niri.zoom_output_for_action() else {
+            return;
+        };
+        let (zoom_cfg, anim_cfg) = {
+            let config = self.niri.config.borrow();
+            (config.zoom, config.animations.zoom.0)
+        };
+        let clock = self.niri.clock.clone();
+        let Some(state) = self.niri.output_state.get_mut(&output) else {
+            return;
+        };
+        let level = new_level(state.zoom.target(), &zoom_cfg);
+        state.zoom.set_target(level, clock, anim_cfg);
+        self.niri.queue_redraw(&output);
     }
 
     fn on_pointer_motion<I: InputBackend>(&mut self, event: I::PointerMotionEvent) {
@@ -2630,6 +2652,8 @@ impl State {
             }
         }
 
+        self.niri.update_zoom_focal();
+
         // Redraw to update the cursor position.
         // FIXME: redraw only outputs overlapping the cursor.
         self.niri.queue_redraw_all();
@@ -2727,6 +2751,8 @@ impl State {
                 self.niri.layout.dnd_update(output, pos_within_output);
             }
         }
+
+        self.niri.update_zoom_focal();
 
         // Redraw to update the cursor position.
         // FIXME: redraw only outputs overlapping the cursor.
@@ -3571,6 +3597,8 @@ impl State {
             self.niri.pointer_visibility = PointerVisibility::Visible;
             self.niri.tablet_cursor_location = Some(pos);
         }
+
+        self.niri.update_zoom_focal();
 
         // Redraw to update the cursor position.
         // FIXME: redraw only outputs overlapping the cursor.

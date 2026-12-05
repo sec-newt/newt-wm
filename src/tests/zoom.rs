@@ -1,0 +1,78 @@
+use niri_config::binds::Action;
+
+use super::*;
+
+#[test]
+fn zoom_actions_step_and_reset() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let s = f.niri_state();
+    s.do_action(Action::ZoomIn, false);
+    s.do_action(Action::ZoomIn, false);
+    f.niri_complete_animations();
+    let o = f.niri_output(1);
+    assert_eq!(f.niri().output_state[&o].zoom.current(), 3.0);
+    f.niri_state().do_action(Action::ZoomReset, false);
+    f.niri_complete_animations();
+    assert_eq!(f.niri().output_state[&o].zoom.current(), 1.0);
+}
+
+#[test]
+fn set_zoom_is_clamped() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    f.niri_state().do_action(Action::SetZoom(50.0), false);
+    f.niri_complete_animations();
+    let o = f.niri_output(1);
+    assert_eq!(f.niri().output_state[&o].zoom.current(), 10.0);
+}
+
+#[test]
+fn zoom_acts_on_output_under_cursor_only() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    f.add_output(2, (1280, 720));
+    f.niri_move_pointer_to_output(2);
+    f.niri_state().do_action(Action::ZoomIn, false);
+    f.niri_complete_animations();
+    let (o1, o2) = (f.niri_output(1), f.niri_output(2));
+    assert_eq!(f.niri().output_state[&o1].zoom.current(), 1.0);
+    assert_eq!(f.niri().output_state[&o2].zoom.current(), 2.0);
+}
+
+#[test]
+fn zoom_survives_output_removal_and_readd() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    f.add_output(2, (1280, 720));
+    f.niri_move_pointer_to_output(2);
+    f.niri_state().do_action(Action::ZoomIn, false);
+    let o2 = f.niri_output(2);
+    f.niri().remove_output(&o2);
+    f.niri_state().do_action(Action::ZoomIn, false); // must not panic
+    f.add_output(2, (1280, 720));
+    f.niri_complete_animations();
+    let o2 = f.niri_output(2);
+    assert_eq!(f.niri().output_state[&o2].zoom.current(), 1.0);
+}
+
+#[test]
+fn cursor_motion_updates_focal_of_output_under_cursor() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    f.add_output(2, (1280, 720));
+    f.niri_move_pointer_to_output(2);
+    let o2 = f.niri_output(2);
+    let focal = f.niri().output_state[&o2].zoom.focal();
+    assert_eq!((focal.x, focal.y), (640., 360.));
+}
+
+#[test]
+fn ipc_zoom_actions_round_trip() {
+    use niri_config::binds::Action as C;
+    assert_eq!(
+        C::from(niri_ipc::Action::SetZoom { level: 2.5 }),
+        C::SetZoom(2.5)
+    );
+    assert_eq!(C::from(niri_ipc::Action::ZoomIn {}), C::ZoomIn);
+}

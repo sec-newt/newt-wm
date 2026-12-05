@@ -95,6 +95,11 @@ impl OutputZoom {
         self.anim.as_ref().is_some_and(|a| !a.is_done())
     }
 
+    /// Drops the zoom animation once it has finished.
+    pub fn advance_animations(&mut self) {
+        self.drop_finished_animation();
+    }
+
     fn drop_finished_animation(&mut self) {
         if self.anim.as_ref().is_some_and(|a| a.is_done()) {
             self.anim = None;

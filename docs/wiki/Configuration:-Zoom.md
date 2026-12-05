@@ -30,7 +30,7 @@ zoom {
 
 ### Default binds
 
-```
+```kdl
 binds {
     Mod+WheelScrollUp   cooldown-ms=30 { zoom-in; }
     Mod+WheelScrollDown cooldown-ms=30 { zoom-out; }

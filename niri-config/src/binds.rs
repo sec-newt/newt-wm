@@ -359,6 +359,10 @@ pub enum Action {
     ClearDynamicCastTarget,
     #[knuffel(skip)]
     StopCast(u64),
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    SetZoom(#[knuffel(argument)] f64),
     ToggleOverview,
     OpenOverview,
     CloseOverview,
@@ -694,6 +698,10 @@ impl From<niri_ipc::Action> for Action {
             }
             niri_ipc::Action::ClearDynamicCastTarget {} => Self::ClearDynamicCastTarget,
             niri_ipc::Action::StopCast { session_id } => Self::StopCast(session_id),
+            niri_ipc::Action::ZoomIn {} => Self::ZoomIn,
+            niri_ipc::Action::ZoomOut {} => Self::ZoomOut,
+            niri_ipc::Action::ZoomReset {} => Self::ZoomReset,
+            niri_ipc::Action::SetZoom { level } => Self::SetZoom(level),
             niri_ipc::Action::ToggleOverview {} => Self::ToggleOverview,
             niri_ipc::Action::OpenOverview {} => Self::OpenOverview,
             niri_ipc::Action::CloseOverview {} => Self::CloseOverview,

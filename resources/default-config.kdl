@@ -304,6 +304,17 @@ animations {
     // slowdown 3.0
 }
 
+// Built-in screen magnifier, centred on the cursor and zoomed per output.
+// Find more information on the wiki:
+// https://niri-wm.github.io/niri/Configuration:-Zoom
+/-zoom {
+    // How much each zoom-in or zoom-out changes the level.
+    // step 1.0
+
+    // The maximum zoom level.
+    // max 10.0
+}
+
 // Window rules let you adjust behavior for individual windows.
 // Find more information on the wiki:
 // https://niri-wm.github.io/niri/Configuration:-Window-Rules
@@ -480,8 +491,10 @@ binds {
     // To avoid scrolling through workspaces really fast, you can use
     // the cooldown-ms property. The bind will be rate-limited to this value.
     // You can set a cooldown on any bind, but it's most useful for the wheel.
-    Mod+WheelScrollDown      cooldown-ms=150 { focus-workspace-down; }
-    Mod+WheelScrollUp        cooldown-ms=150 { focus-workspace-up; }
+    //
+    // Mod+scroll zooms the output under the cursor in and out (see the zoom section above).
+    Mod+WheelScrollUp        cooldown-ms=30  { zoom-in; }
+    Mod+WheelScrollDown      cooldown-ms=30  { zoom-out; }
     Mod+Ctrl+WheelScrollDown cooldown-ms=150 { move-column-to-workspace-down; }
     Mod+Ctrl+WheelScrollUp   cooldown-ms=150 { move-column-to-workspace-up; }
 

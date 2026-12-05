@@ -153,6 +153,7 @@ use crate::protocols::screencopy::{Screencopy, ScreencopyBuffer, ScreencopyManag
 use crate::protocols::virtual_pointer::VirtualPointerManagerState;
 use crate::render_helpers::blur::BlurOptions;
 use crate::render_helpers::debug::push_opaque_regions;
+use crate::render_helpers::offscreen::OffscreenBuffer;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
@@ -183,6 +184,7 @@ use crate::utils::{
 };
 use crate::window::mapped::MappedId;
 use crate::window::{InitialConfigureState, Mapped, ResolvedWindowRules, Unmapped, WindowRef};
+use crate::zoom::OutputZoom;
 
 const CLEAR_COLOR_LOCKED: [f32; 4] = [0.3, 0.1, 0.1, 1.];
 
@@ -451,6 +453,10 @@ pub struct OutputState {
     pub on_demand_vrr_enabled: bool,
     // After the last redraw, some ongoing animations still remain.
     pub unfinished_animations_remain: bool,
+    /// Built-in magnifier state for this output.
+    pub zoom: OutputZoom,
+    /// Offscreen buffer the zoomed output contents are rendered into.
+    pub zoom_offscreen: OffscreenBuffer,
     /// Last sequence received in a vblank event.
     pub last_drm_sequence: Option<u32>,
     pub vblank_throttle: VBlankThrottle,
@@ -877,6 +883,8 @@ impl State {
         self.niri.maybe_activate_pointer_constraint();
 
         // We do not show the pointer on programmatic or keyboard movement.
+
+        self.niri.update_zoom_focal();
 
         // FIXME: granular
         self.niri.queue_redraw_all();
@@ -2864,6 +2872,8 @@ impl Niri {
             redraw_state: RedrawState::Idle,
             on_demand_vrr_enabled: false,
             unfinished_animations_remain: false,
+            zoom: OutputZoom::new(),
+            zoom_offscreen: OffscreenBuffer::default(),
             frame_clock: FrameClock::new(refresh_interval, vrr),
             last_drm_sequence: None,
             vblank_throttle: VBlankThrottle::new(self.event_loop.clone(), name.connector.clone()),
@@ -3039,6 +3049,35 @@ impl Niri {
         backend.set_monitors_active(true);
 
         self.queue_redraw_all();
+    }
+
+    /// Global location of the cursor that is currently drawn (tablet cursor or pointer).
+    fn cursor_location(&self) -> Point<f64, Logical> {
+        self.tablet_cursor_location
+            .unwrap_or_else(|| self.seat.get_pointer().unwrap().current_location())
+    }
+
+    /// Output a zoom action applies to: the one under the cursor, else the active one.
+    pub fn zoom_output_for_action(&self) -> Option<Output> {
+        if let Some((output, _)) = self.output_under(self.cursor_location()) {
+            return Some(output.clone());
+        }
+        self.layout.active_output().cloned()
+    }
+
+    /// Points the focal point of the output under the cursor at the cursor.
+    pub fn update_zoom_focal(&mut self) {
+        let Some((output, local)) = self.output_under(self.cursor_location()) else {
+            return;
+        };
+        let output = output.clone();
+        let Some(state) = self.output_state.get_mut(&output) else {
+            return;
+        };
+        state.zoom.set_focal(local);
+        if state.zoom.is_active() {
+            self.queue_redraw(&output);
+        }
     }
 
     pub fn output_under(&self, pos: Point<f64, Logical>) -> Option<(&Output, Point<f64, Logical>)> {
@@ -4059,6 +4098,7 @@ impl Niri {
         self.window_mru_ui.advance_animations();
 
         for state in self.output_state.values_mut() {
+            state.zoom.advance_animations();
             if let Some(transition) = &mut state.screen_transition {
                 if transition.is_done() {
                     state.screen_transition = None;
@@ -4602,6 +4642,7 @@ impl Niri {
             state.unfinished_animations_remain |= self.screenshot_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= self.window_mru_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= state.screen_transition.is_some();
+            state.unfinished_animations_remain |= state.zoom.are_animations_ongoing();
 
             // Also keep redrawing if the current cursor is animated.
             state.unfinished_animations_remain |= self
