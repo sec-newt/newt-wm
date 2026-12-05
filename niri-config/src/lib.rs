@@ -43,6 +43,7 @@ pub mod recent_windows;
 pub mod utils;
 pub mod window_rule;
 pub mod workspace;
+pub mod zoom;
 
 pub use crate::animations::{Animation, Animations};
 pub use crate::appearance::*;
@@ -63,6 +64,7 @@ pub use crate::window_rule::{
     FloatingPosition, PopupsRule, RelativeTo, ResolvedPopupsRules, WindowRule,
 };
 pub use crate::workspace::{Workspace, WorkspaceLayoutPart};
+pub use crate::zoom::Zoom;
 
 const RECURSION_LIMIT: u8 = 10;
 
