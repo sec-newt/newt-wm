@@ -45,6 +45,10 @@ Date: 2026-12-05 (zoom feature).
 | niri-ipc | 2 | 0 |
 | doc tests | 1 | 0 |
 
+### Hand-check results
+
+Hardware class: ____  Result: ____ (filled in after the hand checks below are run)
+
 ### Pending hand checks
 
 These need a human at a screen. Build with `cargo build --release`, then run
