@@ -2267,6 +2267,12 @@ impl State {
                 self.niri.screen_filter.dim = false;
                 self.niri.queue_redraw_all();
             }
+            Action::ToggleDimInactive => {
+                let disabled = !self.niri.visuals_override.dim_inactive_disabled;
+                self.niri.visuals_override.dim_inactive_disabled = disabled;
+                self.niri.layout.set_dim_inactive_disabled(disabled);
+                self.niri.queue_redraw_all();
+            }
             Action::ToggleOverview => {
                 self.niri.layout.toggle_overview();
                 self.niri.queue_redraw_all();

@@ -39,6 +39,15 @@ impl ScreenFilterState {
     }
 }
 
+/// Runtime overrides of the visual aids, toggled by actions and kept across config reloads.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct VisualsOverride {
+    /// Turns dim-inactive off regardless of the config.
+    pub dim_inactive_disabled: bool,
+    /// Turns focus-flash off regardless of the config.
+    pub focus_flash_disabled: bool,
+}
+
 /// Whether an output render goes through the post-processing offscreen (zoom and/or filter).
 ///
 /// Only on-screen renders are post-processed, so captures and screencasts stay unzoomed and

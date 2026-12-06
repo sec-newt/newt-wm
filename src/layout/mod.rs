@@ -397,6 +397,8 @@ pub struct Options {
     pub disable_resize_throttling: bool,
     pub disable_transactions: bool,
     pub deactivate_unfocused_windows: bool,
+    /// Runtime override that turns dim-inactive off, kept across config reloads.
+    pub dim_inactive_disabled: bool,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -657,7 +659,15 @@ impl Options {
             disable_resize_throttling: config.debug.disable_resize_throttling,
             disable_transactions: config.debug.disable_transactions,
             deactivate_unfocused_windows: config.debug.deactivate_unfocused_windows,
+            dim_inactive_disabled: false,
         }
+    }
+
+    /// The dim-inactive config with the runtime override applied.
+    pub fn effective_dim_inactive(&self) -> niri_config::DimInactive {
+        let mut cfg = self.layout.dim_inactive;
+        cfg.off |= self.dim_inactive_disabled;
+        cfg
     }
 
     fn with_merged_layout(mut self, part: Option<&niri_config::LayoutPart>) -> Self {
@@ -2954,7 +2964,20 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        self.update_options(Options::from_config(config));
+        let mut options = Options::from_config(config);
+        options.dim_inactive_disabled = self.options.dim_inactive_disabled;
+        self.update_options(options);
+    }
+
+    /// Sets the runtime override that turns dim-inactive off, and pushes it to all tiles.
+    pub fn set_dim_inactive_disabled(&mut self, disabled: bool) {
+        if self.options.dim_inactive_disabled == disabled {
+            return;
+        }
+
+        let mut options = Options::clone(&self.options);
+        options.dim_inactive_disabled = disabled;
+        self.update_options(options);
     }
 
     fn update_options(&mut self, options: Options) {

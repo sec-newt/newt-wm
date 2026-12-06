@@ -2,7 +2,7 @@ use core::f64;
 use std::rc::Rc;
 
 use niri_config::utils::MergeWith as _;
-use niri_config::{Color, CornerRadius, GradientInterpolation};
+use niri_config::{Color, CornerRadius, DimInactive, GradientInterpolation};
 use niri_ipc::WindowLayout;
 use smithay::backend::renderer::element::{Element, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -58,6 +58,12 @@ pub struct Tile<W: LayoutElement> {
 
     /// The black backdrop for fullscreen windows.
     fullscreen_backdrop: SolidColorBuffer,
+
+    /// The black overlay that dims the window while it's inactive.
+    dim_overlay: SolidColorBuffer,
+
+    /// Alpha of the dim overlay, or `None` when the window isn't dimmed.
+    dim_alpha: Option<f32>,
 
     /// Whether the tile should float upon unfullscreening.
     pub(super) restore_to_floating: bool,
@@ -195,6 +201,8 @@ impl<W: LayoutElement> Tile<W> {
             shadow: Shadow::new(shadow_config),
             sizing_mode,
             fullscreen_backdrop: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
+            dim_overlay: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
+            dim_alpha: None,
             restore_to_floating: false,
             floating_window_size: None,
             floating_pos: None,
@@ -537,6 +545,14 @@ impl<W: LayoutElement> Tile<W> {
         );
 
         self.fullscreen_backdrop.resize(animated_tile_size);
+
+        self.dim_alpha = dim_overlay_alpha(is_active, &self.options.effective_dim_inactive());
+        self.dim_overlay.resize(self.animated_window_size());
+    }
+
+    /// Alpha of the dim-inactive overlay as of the last `update_render_elements()`.
+    pub fn dim_alpha(&self) -> Option<f32> {
+        self.dim_alpha
     }
 
     pub fn scale(&self) -> f64 {
@@ -1084,6 +1100,41 @@ impl<W: LayoutElement> Tile<W> {
             &mut |elem| push(elem.into()),
         );
 
+        // Dim the inactive window. Elements go front to back, so this goes before the window to
+        // draw on top of it. Popups stay undimmed.
+        let has_border_shader = BorderRenderElement::has_shader(ctx.renderer);
+        if let Some(alpha) = self.dim_alpha {
+            let size = area.size;
+            let radius = radius.fit_to(size.w as f32, size.h as f32);
+            if radius != CornerRadius::default() && has_border_shader {
+                // Match the rounded corners so they aren't darkened.
+                let color = Color::from_color32f(self.dim_overlay.color());
+                let elem = BorderRenderElement::new(
+                    size,
+                    Rectangle::from_size(size),
+                    GradientInterpolation::default(),
+                    color,
+                    color,
+                    0.,
+                    Rectangle::from_size(size),
+                    0.,
+                    radius,
+                    scale.x as f32,
+                    alpha,
+                )
+                .with_location(area.loc);
+                push(elem.into());
+            } else {
+                let elem = SolidColorRenderElement::from_buffer(
+                    &self.dim_overlay,
+                    area.loc,
+                    alpha,
+                    Kind::Unspecified,
+                );
+                push(elem.into());
+            }
+        }
+
         // If we're resizing, try to render a shader, or a fallback.
         let mut pushed_resize = false;
         if let Some(resize) = &self.resize_animation {
@@ -1164,7 +1215,6 @@ impl<W: LayoutElement> Tile<W> {
         }
 
         // If we're not resizing, render the window itself.
-        let has_border_shader = BorderRenderElement::has_shader(ctx.renderer);
         if !pushed_resize {
             let geo = Rectangle::new(window_render_loc, window_size);
             let radius = radius.fit_to(window_size.w as f32, window_size.h as f32);
@@ -1554,5 +1604,37 @@ impl<W: LayoutElement> Tile<W> {
         let rounded = size.to_physical_precise_round(scale).to_logical(scale);
         assert_abs_diff_eq!(size.w, rounded.w, epsilon = 1e-5);
         assert_abs_diff_eq!(size.h, rounded.h, epsilon = 1e-5);
+    }
+}
+
+/// Alpha of the black overlay that dims a window, or `None` when it shouldn't be dimmed.
+pub fn dim_overlay_alpha(is_active: bool, cfg: &DimInactive) -> Option<f32> {
+    if is_active || cfg.off || cfg.strength == 0. {
+        None
+    } else {
+        Some(cfg.strength as f32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dim_overlay_only_on_inactive_when_enabled() {
+        let on = DimInactive {
+            off: false,
+            strength: 0.3,
+        };
+        assert_eq!(dim_overlay_alpha(false, &on), Some(0.3));
+        assert_eq!(dim_overlay_alpha(true, &on), None);
+        assert_eq!(
+            dim_overlay_alpha(false, &DimInactive { off: true, ..on }),
+            None
+        );
+        assert_eq!(
+            dim_overlay_alpha(false, &DimInactive { strength: 0., ..on }),
+            None
+        );
     }
 }

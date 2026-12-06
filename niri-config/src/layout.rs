@@ -14,6 +14,7 @@ pub struct Layout {
     pub shadow: Shadow,
     pub tab_indicator: TabIndicator,
     pub insert_hint: InsertHint,
+    pub dim_inactive: DimInactive,
     pub preset_column_widths: Vec<PresetSize>,
     pub default_column_width: Option<PresetSize>,
     pub preset_window_heights: Vec<PresetSize>,
@@ -34,6 +35,7 @@ impl Default for Layout {
             shadow: Shadow::default(),
             tab_indicator: TabIndicator::default(),
             insert_hint: InsertHint::default(),
+            dim_inactive: DimInactive::default(),
             preset_column_widths: vec![
                 PresetSize::Proportion(1. / 3.),
                 PresetSize::Proportion(0.5),
@@ -65,6 +67,7 @@ impl MergeWith<LayoutPart> for Layout {
             shadow,
             tab_indicator,
             insert_hint,
+            dim_inactive,
             always_center_single_column,
             empty_workspace_above_first,
             gaps,
@@ -106,6 +109,8 @@ pub struct LayoutPart {
     pub tab_indicator: Option<TabIndicatorPart>,
     #[knuffel(child)]
     pub insert_hint: Option<InsertHintPart>,
+    #[knuffel(child)]
+    pub dim_inactive: Option<DimInactivePart>,
     #[knuffel(child, unwrap(children))]
     pub preset_column_widths: Option<Vec<PresetSize>>,
     #[knuffel(child)]
@@ -126,6 +131,44 @@ pub struct LayoutPart {
     pub struts: Option<Struts>,
     #[knuffel(child)]
     pub background_color: Option<Color>,
+}
+
+/// Darkens every window except the focused one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DimInactive {
+    pub off: bool,
+    /// Opacity of the black overlay drawn over inactive windows, from 0 to 1.
+    pub strength: f64,
+}
+
+impl Default for DimInactive {
+    fn default() -> Self {
+        Self {
+            off: false,
+            strength: 0.3,
+        }
+    }
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
+pub struct DimInactivePart {
+    #[knuffel(child)]
+    pub off: bool,
+    #[knuffel(child)]
+    pub on: bool,
+    #[knuffel(child, unwrap(argument))]
+    pub strength: Option<FloatOrInt<0, 1>>,
+}
+
+impl MergeWith<DimInactivePart> for DimInactive {
+    fn merge_with(&mut self, part: &DimInactivePart) {
+        self.off |= part.off;
+        if part.on {
+            self.off = false;
+        }
+
+        merge!((self, part), strength);
+    }
 }
 
 #[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]

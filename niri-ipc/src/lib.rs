@@ -928,6 +928,8 @@ pub enum Action {
     ScreenDimOn {},
     /// Stop dimming the whole screen.
     ScreenDimOff {},
+    /// Toggle dimming the windows that don't have focus.
+    ToggleDimInactive {},
     /// Toggle (open/close) the Overview.
     ToggleOverview {},
     /// Open the Overview.

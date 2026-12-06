@@ -646,6 +646,34 @@ mod tests {
     use crate::animations::{Curve, Kind};
 
     #[test]
+    fn parse_dim_inactive() {
+        let cfg = Config::parse_mem("layout {\n dim-inactive { strength 0.4; }\n}").unwrap();
+        assert_eq!(
+            cfg.layout.dim_inactive,
+            DimInactive {
+                off: false,
+                strength: 0.4
+            }
+        );
+        assert_eq!(
+            Config::parse_mem("").unwrap().layout.dim_inactive,
+            DimInactive {
+                off: false,
+                strength: 0.3
+            }
+        );
+        assert!(
+            Config::parse_mem("layout {\n dim-inactive { off; }\n}")
+                .unwrap()
+                .layout
+                .dim_inactive
+                .off
+        );
+        assert!(Config::parse_mem("layout {\n dim-inactive { strength 1.5; }\n}").is_err());
+        Config::parse_mem("binds {\n Mod+D { toggle-dim-inactive; }\n}").unwrap();
+    }
+
+    #[test]
     fn parse_screen_filter() {
         let cfg = Config::parse_mem("screen-filter { invert; dim-brightness 0.5; }").unwrap();
         assert!(cfg.screen_filter.invert);
@@ -1523,6 +1551,10 @@ mod tests {
                             },
                         },
                     ),
+                },
+                dim_inactive: DimInactive {
+                    off: false,
+                    strength: 0.3,
                 },
                 preset_column_widths: [
                     Proportion(
