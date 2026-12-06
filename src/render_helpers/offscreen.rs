@@ -7,7 +7,9 @@ use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement
 use smithay::backend::renderer::element::{
     Element, Id, Kind, RenderElement, RenderElementStates, UnderlyingStorage,
 };
-use smithay::backend::renderer::gles::{GlesError, GlesFrame, GlesRenderer, GlesTexture};
+use smithay::backend::renderer::gles::{
+    GlesError, GlesFrame, GlesRenderer, GlesTexProgram, GlesTexture, Uniform,
+};
 use smithay::backend::renderer::sync::SyncPoint;
 use smithay::backend::renderer::utils::{
     CommitCounter, DamageBag, DamageSet, DamageSnapshot, OpaqueRegions,
@@ -58,6 +60,8 @@ pub struct OffscreenRenderElement {
     src_size: Size<i32, Buffer>,
     alpha: f32,
     kind: Kind,
+    /// Custom texture shader to draw with, and its uniforms.
+    program: Option<(GlesTexProgram, Vec<Uniform<'static>>)>,
 }
 
 #[derive(Debug)]
@@ -190,6 +194,7 @@ impl OffscreenBuffer {
             src_size,
             alpha: 1.,
             kind: Kind::Unspecified,
+            program: None,
         };
 
         let data = OffscreenData {
@@ -198,6 +203,17 @@ impl OffscreenBuffer {
         };
 
         Ok((elem, res.sync, data))
+    }
+
+    /// Marks the whole texture as damaged for the next render.
+    ///
+    /// For changes that alter how the contents are drawn without changing the contents, such as
+    /// a different shader or uniforms.
+    pub fn damage_all(&self) {
+        if let Some(inner) = self.inner.borrow_mut().as_mut() {
+            let size = inner.texture.size();
+            inner.outer_damage.add([Rectangle::from_size(size)]);
+        }
     }
 }
 
@@ -221,6 +237,16 @@ impl OffscreenRenderElement {
 
     pub fn with_alpha(mut self, alpha: f32) -> Self {
         self.alpha = alpha;
+        self
+    }
+
+    /// Draws the texture with a custom texture shader and its uniforms.
+    pub fn with_program(
+        mut self,
+        program: GlesTexProgram,
+        uniforms: Vec<Uniform<'static>>,
+    ) -> Self {
+        self.program = Some((program, uniforms));
         self
     }
 
@@ -322,8 +348,10 @@ impl RenderElement<GlesRenderer> for OffscreenRenderElement {
             opaque_regions,
             Transform::Normal,
             self.alpha,
-            None,
-            &[],
+            self.program.as_ref().map(|(program, _)| program),
+            self.program
+                .as_ref()
+                .map_or(&[][..], |(_, uniforms)| &uniforms[..]),
         )
     }
 

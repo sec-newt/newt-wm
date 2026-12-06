@@ -31,7 +31,7 @@ use smithay::backend::renderer::element::{
     default_primary_scanout_output_compare, Element, Id, Kind, PrimaryScanoutOutput, RenderElement,
     RenderElementStates,
 };
-use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::gles::{GlesRenderer, Uniform};
 use smithay::backend::renderer::sync::SyncPoint;
 use smithay::backend::renderer::Color32F;
 use smithay::desktop::utils::{
@@ -164,7 +164,7 @@ use crate::render_helpers::{
     encompassing_geo, render_to_dmabuf, render_to_encompassing_texture, render_to_shm,
     render_to_texture, render_to_vec, shaders, RenderCtx, RenderTarget,
 };
-use crate::screen_filter::ScreenFilterState;
+use crate::screen_filter::{needs_postprocess, ScreenFilterState};
 #[cfg(feature = "xdp-gnome-screencast")]
 use crate::screencasting::Screencasting;
 use crate::ui::config_error_notification::ConfigErrorNotification;
@@ -458,12 +458,17 @@ pub struct OutputState {
     pub unfinished_animations_remain: bool,
     /// Built-in magnifier state for this output.
     pub zoom: OutputZoom,
-    /// Offscreen buffer the zoomed output contents are rendered into.
+    /// Offscreen buffer the post-processed (zoomed and/or filtered) output contents are rendered
+    /// into.
     pub zoom_offscreen: OffscreenBuffer,
     /// Render states from the last on-screen render into `zoom_offscreen`.
     ///
-    /// `None` when the last on-screen render wasn't zoomed.
+    /// `None` when the last on-screen render wasn't post-processed.
     pub zoom_offscreen_data: RefCell<Option<OffscreenData>>,
+    /// Screen filter (`invert`, `brightness`) the last post-processed render was drawn with.
+    ///
+    /// The filter changes nothing in the offscreen contents, so a change has to damage it.
+    pub screen_filter_drawn: Cell<Option<(bool, f32)>>,
     /// Last sequence received in a vblank event.
     pub last_drm_sequence: Option<u32>,
     pub vblank_throttle: VBlankThrottle,
@@ -2888,6 +2893,7 @@ impl Niri {
             zoom: OutputZoom::new(),
             zoom_offscreen: OffscreenBuffer::default(),
             zoom_offscreen_data: RefCell::new(None),
+            screen_filter_drawn: Cell::new(None),
             frame_clock: FrameClock::new(refresh_interval, vrr),
             last_drm_sequence: None,
             vblank_throttle: VBlankThrottle::new(self.event_loop.clone(), name.connector.clone()),
@@ -4233,11 +4239,13 @@ impl Niri {
         elements
     }
 
-    /// Renders an output for display on screen, magnified if its zoom is active.
+    /// Renders an output for display on screen, magnified if its zoom is active and drawn with
+    /// the screen filter if one is on.
     ///
     /// Only the backends' on-screen renders go through here. Every other render (screenshots,
-    /// screen transitions, color picking, screencasts) uses [`Niri::render`] and stays unzoomed,
-    /// so that their results don't get magnified a second time when shown on screen.
+    /// screen transitions, color picking, screencasts) uses [`Niri::render`] and stays unzoomed
+    /// and unfiltered, so that their results don't get post-processed a second time when shown
+    /// on screen.
     pub fn render_for_display_to_vec<R: NiriRenderer>(
         &self,
         ctx: RenderCtx<R>,
@@ -4287,20 +4295,23 @@ impl Niri {
         let state = self.output_state.get(output).unwrap();
         ctx.xray = Some(&state.xray);
 
-        let zoomed = for_display && self.render_zoomed(ctx.r(), output, include_pointer, push);
-        if !zoomed {
+        let postprocessed =
+            for_display && self.render_postprocessed(ctx.r(), output, include_pointer, push);
+        if !postprocessed {
             self.render_inner(ctx, output, include_pointer, push);
         }
 
         self.clear_xray_elements(output);
     }
 
-    /// Renders the output magnified around the zoom focal point, through the zoom offscreen.
+    /// Renders the output through the zoom offscreen, magnified around the zoom focal point
+    /// and/or drawn with the screen filter shader.
     ///
-    /// Returns `false` without pushing anything when the output isn't zoomed, or when the
-    /// offscreen render failed; the caller then renders unzoomed. Records the offscreen states in
-    /// `zoom_offscreen_data` so that surfaces inside the offscreen keep getting frame callbacks.
-    fn render_zoomed<R: NiriRenderer>(
+    /// Returns `false` without pushing anything when the output needs no post-processing, or
+    /// when the offscreen render failed; the caller then renders it directly. Records the
+    /// offscreen states in `zoom_offscreen_data` so that surfaces inside the offscreen keep
+    /// getting frame callbacks.
+    fn render_postprocessed<R: NiriRenderer>(
         &self,
         mut ctx: RenderCtx<R>,
         output: &Output,
@@ -4311,13 +4322,11 @@ impl Niri {
         state.zoom_offscreen_data.replace(None);
 
         let zoom = state.zoom.current();
-        // Written so that a NaN level also skips zooming.
-        #[allow(clippy::neg_cmp_op_on_partial_ord)]
-        if ctx.target != RenderTarget::Output || !(zoom > MIN_ZOOM) {
+        if !needs_postprocess(ctx.target, zoom, &self.screen_filter) {
             return false;
         }
 
-        let _span = tracy_client::span!("Niri::render_zoomed");
+        let _span = tracy_client::span!("Niri::render_postprocessed");
 
         // All coordinates here are in the output's logical space, before the output transform,
         // same as for every other output element; the output damage tracker applies the
@@ -4328,7 +4337,8 @@ impl Niri {
 
         let mut gles = ctx.as_gles();
         let mut elems = Vec::new();
-        // The pointer is rendered inside, so it gets magnified along with everything else.
+        // The pointer is rendered inside, so it gets magnified and filtered along with
+        // everything else.
         self.render_inner(gles.r(), output, include_pointer, &mut |elem| {
             // Only what's on the output can be magnified into view. Cropping also keeps the
             // offscreen texture no larger than the output.
@@ -4337,12 +4347,45 @@ impl Niri {
             }
         });
 
+        let filter = self.screen_filter;
+        let program = if filter.is_active() {
+            let program = shaders::Shaders::get(gles.renderer).screen_filter.clone();
+            static WARNED: AtomicBool = AtomicBool::new(false);
+            if program.is_none() && !WARNED.swap(true, Ordering::Relaxed) {
+                warn!("screen filter shader is unavailable, rendering unfiltered");
+            }
+            program
+        } else {
+            None
+        };
+        let brightness = filter.brightness(&self.config.borrow().screen_filter);
+        let drawn = program.as_ref().map(|_| (filter.invert, brightness));
+        if state.screen_filter_drawn.replace(drawn) != drawn {
+            state.zoom_offscreen.damage_all();
+        }
+
         match state
             .zoom_offscreen
             .render(gles.renderer, output_scale, &elems)
         {
-            Ok((elem, _sync, data)) => {
+            Ok((mut elem, _sync, data)) => {
                 state.zoom_offscreen_data.replace(Some(data));
+
+                if let Some(program) = program {
+                    let uniforms = vec![
+                        Uniform::new("invert", if filter.invert { 1.0_f32 } else { 0.0 }),
+                        Uniform::new("brightness", brightness),
+                    ];
+                    elem = elem.with_program(program, uniforms);
+                }
+
+                // Written so that a NaN level also skips zooming.
+                #[allow(clippy::neg_cmp_op_on_partial_ord)]
+                if !(zoom > MIN_ZOOM) {
+                    // Filter only: the offscreen covers the output 1:1, so push it as is.
+                    push(OutputRenderElements::Postprocessed(elem));
+                    return true;
+                }
 
                 // Scaling about the focal point keeps the point under the cursor fixed, matching
                 // zoom::map_to_screen().
@@ -4353,7 +4396,7 @@ impl Niri {
                 true
             }
             Err(err) => {
-                warn!("error rendering zoomed output to offscreen, rendering unzoomed: {err:?}");
+                warn!("error rendering output to offscreen, rendering directly: {err:?}");
                 false
             }
         }
@@ -6707,7 +6750,9 @@ niri_render_elements! {
         Texture = PrimaryGpuTextureRenderElement,
         // Used for the CPU-rendered panels.
         RelocatedMemoryBuffer = RelocateRenderElement<MemoryRenderBufferRenderElement<R>>,
-        // The zoomed output, magnified about the zoom focal point.
+        // The post-processed output, magnified about the zoom focal point.
         Magnified = RescaleRenderElement<OffscreenRenderElement>,
+        // The post-processed output at zoom 1 (screen filter only), drawn 1:1.
+        Postprocessed = OffscreenRenderElement,
     }
 }

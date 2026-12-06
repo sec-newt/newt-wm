@@ -45,6 +45,16 @@ Date: 2026-12-05 (zoom feature).
 | niri-ipc | 2 | 0 |
 | doc tests | 1 | 0 |
 
+### Screen filter headless check
+
+Date: 2026-12-06. Headless nested session, software rendering.
+
+- 1x, no filter: pass (normal colors).
+- `toggle-invert` at 1x: pass (inverted, light background, no offset).
+- Inverted + `set-zoom 3`: pass (magnified and inverted).
+- `screenshot-screen` while inverted: pass (saved image is not inverted).
+- `toggle-invert` off while at 3x: pass (whole screen redrawn uninverted).
+
 ### Hand-check results
 
 Hardware class: ____  Result: ____ (filled in after the hand checks below are run)

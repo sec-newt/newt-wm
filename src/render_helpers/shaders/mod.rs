@@ -17,6 +17,7 @@ pub struct Shaders {
     pub postprocess_and_clip: Option<GlesTexProgram>,
     pub resize: Option<ShaderProgram>,
     pub gradient_fade: Option<GlesTexProgram>,
+    pub screen_filter: Option<GlesTexProgram>,
     pub blur: Option<BlurProgram>,
     pub custom_resize: RefCell<Option<ShaderProgram>>,
     pub custom_close: RefCell<Option<ShaderProgram>>,
@@ -142,6 +143,19 @@ impl Shaders {
             })
             .ok();
 
+        let screen_filter = renderer
+            .compile_custom_texture_shader(
+                include_str!("screen_filter.frag"),
+                &[
+                    UniformName::new("invert", UniformType::_1f),
+                    UniformName::new("brightness", UniformType::_1f),
+                ],
+            )
+            .map_err(|err| {
+                warn!("error compiling screen filter shader: {err:?}");
+            })
+            .ok();
+
         let blur = BlurProgram::compile(renderer)
             .map_err(|err| {
                 warn!("error compiling blur shaders: {err:?}");
@@ -155,6 +169,7 @@ impl Shaders {
             postprocess_and_clip,
             resize,
             gradient_fade,
+            screen_filter,
             blur,
             custom_resize: RefCell::new(None),
             custom_close: RefCell::new(None),
