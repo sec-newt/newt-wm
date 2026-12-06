@@ -65,7 +65,8 @@ Nested run:
 
 Captures stay unzoomed (while at 3x):
 
-- [ ] The screenshot UI and `niri msg action screenshot-screen` show the unzoomed desktop.
+- [ ] The screenshot UI itself appears magnified on screen, like everything else.
+- [ ] A screenshot saved from the screenshot UI, or by `niri msg action screenshot-screen`, is unzoomed.
 - [ ] A screencast started from a browser shows the unzoomed desktop.
 
 Real hardware (TTY session, two monitors):

@@ -4086,7 +4086,9 @@ impl State {
         &self,
         evt: &impl AbsolutePositionEvent<I>,
     ) -> Option<Point<f64, Logical>> {
-        self.compute_absolute_location(evt, self.niri.output_for_touch())
+        let pos = self.compute_absolute_location(evt, self.niri.output_for_touch())?;
+        // Touch the content drawn under the finger, not what's there at 1x.
+        Some(self.niri.unzoom_position(pos))
     }
 
     fn on_touch_down<I: InputBackend>(&mut self, evt: I::TouchDownEvent) {

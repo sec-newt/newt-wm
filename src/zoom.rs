@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use niri_config::Zoom;
 use smithay::backend::renderer::element::RenderElementStates;
-use smithay::utils::{Logical, Point};
+use smithay::utils::{Logical, Point, Size};
 
 use crate::animation::{Animation, Clock};
 use crate::render_helpers::offscreen::OffscreenData;
@@ -43,6 +43,27 @@ pub fn map_to_screen(
     focal + (p - focal).upscale(zoom)
 }
 
+/// Maps an on-screen point back to the output-local point drawn there when zooming around
+/// `focal`; the inverse of [`map_to_screen`].
+pub fn map_from_screen(
+    p: Point<f64, Logical>,
+    focal: Point<f64, Logical>,
+    zoom: f64,
+) -> Point<f64, Logical> {
+    focal + (p - focal).downscale(zoom)
+}
+
+/// Keeps a focal point inside an output of the given size.
+///
+/// The focal point is only refreshed when the pointer moves, so after an output resize it can
+/// lie outside the output, which would magnify empty space into view.
+pub fn clamp_focal(focal: Point<f64, Logical>, size: Size<f64, Logical>) -> Point<f64, Logical> {
+    Point::from((
+        focal.x.clamp(0., size.w.max(0.)),
+        focal.y.clamp(0., size.h.max(0.)),
+    ))
+}
+
 /// Merges the states of elements drawn inside the zoom offscreen into the output's states.
 ///
 /// Elements rendered into the offscreen don't appear in the output's own render states, so
@@ -71,6 +92,8 @@ pub fn merge_offscreen_states<'a>(
 #[derive(Debug)]
 pub struct OutputZoom {
     target: f64,
+    /// Level the running animation started from.
+    from: f64,
     anim: Option<Animation>,
     focal: Point<f64, Logical>,
 }
@@ -85,14 +108,27 @@ impl OutputZoom {
     pub fn new() -> Self {
         Self {
             target: MIN_ZOOM,
+            from: MIN_ZOOM,
             anim: None,
             focal: Point::from((0., 0.)),
         }
     }
 
     /// Animated zoom level, or the target when idle.
+    ///
+    /// Kept between the start and target levels, so an overshooting animation curve can't zoom
+    /// past the configured bounds.
     pub fn current(&self) -> f64 {
-        self.anim.as_ref().map_or(self.target, |a| a.value())
+        let Some(anim) = &self.anim else {
+            return self.target;
+        };
+        let lo = self.from.min(self.target);
+        let hi = self.from.max(self.target);
+        let value = anim.value();
+        if value.is_nan() {
+            return self.target;
+        }
+        value.clamp(lo, hi)
     }
 
     pub fn target(&self) -> f64 {
@@ -105,6 +141,7 @@ impl OutputZoom {
         }
 
         let from = self.current();
+        self.from = from;
         self.target = level;
         self.anim = Some(Animation::new(clock, from, level, 0., anim));
         self.drop_finished_animation();
@@ -222,6 +259,53 @@ mod tests {
         z.set_target(3.0, clock, anim);
         assert_eq!(z.current(), 3.0);
         assert!(!z.are_animations_ongoing());
+    }
+
+    #[test]
+    fn map_from_screen_inverts_map_to_screen() {
+        let focal = Point::from((640., 360.));
+        let p = Point::from((720., 360.));
+        let shown = map_to_screen(p, focal, 2.0);
+        assert_eq!(shown, Point::from((800., 360.)));
+        assert_eq!(map_from_screen(shown, focal, 2.0), p);
+    }
+
+    #[test]
+    fn focal_is_clamped_into_a_resized_output() {
+        let size = Size::from((1280., 720.));
+        assert_eq!(
+            clamp_focal(Point::from((1900., 1000.)), size),
+            Point::from((1280., 720.))
+        );
+        assert_eq!(
+            clamp_focal(Point::from((-5., 300.)), size),
+            Point::from((0., 300.))
+        );
+        assert_eq!(
+            clamp_focal(Point::from((100., 200.)), size),
+            Point::from((100., 200.))
+        );
+    }
+
+    #[test]
+    fn overshooting_curve_stays_within_start_and_target() {
+        use niri_config::animations::{Curve, EasingParams, Kind};
+
+        let mut clock = Clock::with_time(Duration::ZERO);
+        let mut z = OutputZoom::new();
+        let anim = niri_config::Animation {
+            off: false,
+            kind: Kind::Easing(EasingParams {
+                duration_ms: 300,
+                curve: Curve::CubicBezier(0., 2., 1., 2.),
+            }),
+        };
+        z.set_target(10.0, clock.clone(), anim);
+        for ms in (0..=300).step_by(10) {
+            clock.set_unadjusted(Duration::from_millis(ms));
+            let level = z.current();
+            assert!((MIN_ZOOM..=10.0).contains(&level), "level {level} at {ms} ms");
+        }
     }
 
     fn presented() -> RenderElementState {

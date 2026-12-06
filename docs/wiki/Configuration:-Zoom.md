@@ -27,6 +27,8 @@ zoom {
 - `zoom-out`: decrease the zoom level by `step`, down to 1.0.
 - `zoom-reset`: return to level 1.0.
 - `set-zoom <level>`: set an exact zoom level, clamped to 1.0 through `max`. Integers work too, e.g. `set-zoom 4`.
+  In config binds the level must be between 1 and 100, or the config fails to parse; an accepted level is then clamped to `max`.
+  From the command line (`niri msg action set-zoom <level>`) any number is accepted and clamped to 1.0 through `max`.
 
 ### Default binds
 

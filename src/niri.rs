@@ -184,7 +184,7 @@ use crate::utils::{
 };
 use crate::window::mapped::MappedId;
 use crate::window::{InitialConfigureState, Mapped, ResolvedWindowRules, Unmapped, WindowRef};
-use crate::zoom::{merge_offscreen_states, OutputZoom, MIN_ZOOM};
+use crate::zoom::{clamp_focal, map_from_screen, merge_offscreen_states, OutputZoom, MIN_ZOOM};
 
 const CLEAR_COLOR_LOCKED: [f32; 4] = [0.3, 0.1, 0.1, 1.];
 
@@ -3085,6 +3085,26 @@ impl Niri {
         }
     }
 
+    /// Maps a global on-screen position to the global position of the content drawn there,
+    /// undoing the zoom of the output it's on.
+    ///
+    /// For input that doesn't move the zoom focal point, such as touch. Pointer input needs
+    /// nothing, since the point under the cursor is the focal point and doesn't move.
+    pub fn unzoom_position(&self, pos: Point<f64, Logical>) -> Point<f64, Logical> {
+        let Some((output, local)) = self.output_under(pos) else {
+            return pos;
+        };
+        let Some(state) = self.output_state.get(output) else {
+            return pos;
+        };
+        let zoom = state.zoom.current();
+        if !(zoom > MIN_ZOOM) {
+            return pos;
+        }
+        let focal = clamp_focal(state.zoom.focal(), output_size(output));
+        pos - local + map_from_screen(local, focal, zoom)
+    }
+
     pub fn output_under(&self, pos: Point<f64, Logical>) -> Option<(&Output, Point<f64, Logical>)> {
         let output = self.global_space.output_under(pos).next()?;
         let pos_within_output = pos
@@ -4317,7 +4337,8 @@ impl Niri {
 
                 // Scaling about the focal point keeps the point under the cursor fixed, matching
                 // zoom::map_to_screen().
-                let focal = state.zoom.focal().to_physical_precise_round(output_scale);
+                let focal = clamp_focal(state.zoom.focal(), output_size(output))
+                    .to_physical_precise_round(output_scale);
                 let elem = RescaleRenderElement::from_element(elem, focal, zoom);
                 push(OutputRenderElements::Magnified(elem));
                 true
