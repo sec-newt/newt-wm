@@ -2408,7 +2408,7 @@ impl State {
             return;
         };
         let level = new_level(state.zoom.target(), &zoom_cfg);
-        state.zoom.set_target(level, clock, anim_cfg);
+        state.zoom.set_target(level, zoom_cfg.max, clock, anim_cfg);
         self.niri.queue_redraw(&output);
     }
 

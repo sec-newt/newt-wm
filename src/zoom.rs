@@ -92,8 +92,8 @@ pub fn merge_offscreen_states<'a>(
 #[derive(Debug)]
 pub struct OutputZoom {
     target: f64,
-    /// Level the running animation started from.
-    from: f64,
+    /// Configured maximum level at the time of the last `set_target()`.
+    max: f64,
     anim: Option<Animation>,
     focal: Point<f64, Logical>,
 }
@@ -108,7 +108,7 @@ impl OutputZoom {
     pub fn new() -> Self {
         Self {
             target: MIN_ZOOM,
-            from: MIN_ZOOM,
+            max: f64::INFINITY,
             anim: None,
             focal: Point::from((0., 0.)),
         }
@@ -116,32 +116,31 @@ impl OutputZoom {
 
     /// Animated zoom level, or the target when idle.
     ///
-    /// Kept between the start and target levels, so an overshooting animation curve can't zoom
-    /// past the configured bounds.
+    /// Kept within `[MIN_ZOOM, max]`, so an overshooting animation curve can't zoom past the
+    /// configured bounds, while overshoot inside them is preserved.
     pub fn current(&self) -> f64 {
         let Some(anim) = &self.anim else {
             return self.target;
         };
-        let lo = self.from.min(self.target);
-        let hi = self.from.max(self.target);
         let value = anim.value();
         if value.is_nan() {
             return self.target;
         }
-        value.clamp(lo, hi)
+        value.clamp(MIN_ZOOM, self.max.max(MIN_ZOOM))
     }
 
     pub fn target(&self) -> f64 {
         self.target
     }
 
-    pub fn set_target(&mut self, level: f64, clock: Clock, anim: niri_config::Animation) {
+    /// Animates towards `level`; `max` is the configured maximum the animation must stay under.
+    pub fn set_target(&mut self, level: f64, max: f64, clock: Clock, anim: niri_config::Animation) {
+        self.max = max;
         if level == self.target {
             return;
         }
 
         let from = self.current();
-        self.from = from;
         self.target = level;
         self.anim = Some(Animation::new(clock, from, level, 0., anim));
         self.drop_finished_animation();
@@ -256,7 +255,7 @@ mod tests {
                 curve: Curve::Linear,
             }),
         };
-        z.set_target(3.0, clock, anim);
+        z.set_target(3.0, 10.0, clock, anim);
         assert_eq!(z.current(), 3.0);
         assert!(!z.are_animations_ongoing());
     }
@@ -287,25 +286,49 @@ mod tests {
         );
     }
 
-    #[test]
-    fn overshooting_curve_stays_within_start_and_target() {
+    fn overshoot_anim() -> niri_config::Animation {
         use niri_config::animations::{Curve, EasingParams, Kind};
 
-        let mut clock = Clock::with_time(Duration::ZERO);
-        let mut z = OutputZoom::new();
-        let anim = niri_config::Animation {
+        niri_config::Animation {
             off: false,
             kind: Kind::Easing(EasingParams {
                 duration_ms: 300,
                 curve: Curve::CubicBezier(0., 2., 1., 2.),
             }),
-        };
-        z.set_target(10.0, clock.clone(), anim);
-        for ms in (0..=300).step_by(10) {
-            clock.set_unadjusted(Duration::from_millis(ms));
-            let level = z.current();
-            assert!((MIN_ZOOM..=10.0).contains(&level), "level {level} at {ms} ms");
         }
+    }
+
+    /// Samples the zoom level every 10 ms over a 300 ms animation.
+    fn sample_levels(z: &OutputZoom, clock: &mut Clock) -> Vec<f64> {
+        (0..=300)
+            .step_by(10)
+            .map(|ms| {
+                clock.set_unadjusted(Duration::from_millis(ms));
+                z.current()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn overshooting_curve_stays_within_configured_bounds() {
+        let mut clock = Clock::with_time(Duration::ZERO);
+        let mut z = OutputZoom::new();
+        z.set_target(10.0, 10.0, clock.clone(), overshoot_anim());
+        for level in sample_levels(&z, &mut clock) {
+            assert!((MIN_ZOOM..=10.0).contains(&level), "level {level}");
+        }
+    }
+
+    #[test]
+    fn overshoot_inside_bounds_is_preserved() {
+        let mut clock = Clock::with_time(Duration::ZERO);
+        let mut z = OutputZoom::new();
+        z.set_target(2.0, 10.0, clock.clone(), overshoot_anim());
+        let peak = sample_levels(&z, &mut clock)
+            .into_iter()
+            .fold(f64::MIN, f64::max);
+        assert!(peak > 2.0, "peak {peak} should overshoot the target");
+        assert!(peak <= 10.0);
     }
 
     fn presented() -> RenderElementState {
