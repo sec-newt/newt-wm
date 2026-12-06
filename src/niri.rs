@@ -164,6 +164,7 @@ use crate::render_helpers::{
     encompassing_geo, render_to_dmabuf, render_to_encompassing_texture, render_to_shm,
     render_to_texture, render_to_vec, shaders, RenderCtx, RenderTarget,
 };
+use crate::screen_filter::ScreenFilterState;
 #[cfg(feature = "xdp-gnome-screencast")]
 use crate::screencasting::Screencasting;
 use crate::ui::config_error_notification::ConfigErrorNotification;
@@ -195,6 +196,8 @@ const FRAME_CALLBACK_THROTTLE: Option<Duration> = Some(Duration::from_millis(995
 
 pub struct Niri {
     pub config: Rc<RefCell<Config>>,
+    /// Whole-screen invert and dim state.
+    pub screen_filter: ScreenFilterState,
 
     /// Output config from the config file.
     ///
@@ -1617,6 +1620,10 @@ impl State {
             xwls_changed = true;
         }
 
+        self.niri
+            .screen_filter
+            .on_config_reload(&old_config.screen_filter, &config.screen_filter);
+
         *old_config = config;
 
         if let Some(outputs) = preserved_output_config {
@@ -2252,6 +2259,7 @@ impl Niri {
         let display_handle = display.handle();
         let config_ = config.borrow();
         let config_file_output_config = config_.outputs.clone();
+        let screen_filter = ScreenFilterState::from_config(&config_.screen_filter);
 
         let mut animation_clock = Clock::default();
 
@@ -2497,6 +2505,7 @@ impl Niri {
         let mut niri = Self {
             config,
             config_file_output_config,
+            screen_filter,
             config_file_watcher: None,
 
             event_loop,

@@ -40,6 +40,7 @@ pub mod layout;
 pub mod misc;
 pub mod output;
 pub mod recent_windows;
+pub mod screen_filter;
 pub mod utils;
 pub mod window_rule;
 pub mod workspace;
@@ -58,6 +59,7 @@ pub use crate::misc::*;
 pub use crate::output::{Output, OutputName, Outputs, Position, Vrr};
 use crate::recent_windows::RecentWindowsPart;
 pub use crate::recent_windows::{MruDirection, MruFilter, MruPreviews, MruScope, RecentWindows};
+pub use crate::screen_filter::ScreenFilter;
 pub use crate::utils::FloatOrInt;
 use crate::utils::{Flag, MergeWith as _};
 pub use crate::window_rule::{
@@ -85,6 +87,7 @@ pub struct Config {
     pub blur: Blur,
     pub gestures: Gestures,
     pub zoom: Zoom,
+    pub screen_filter: ScreenFilter,
     pub overview: Overview,
     pub environment: Environment,
     pub xwayland_satellite: XwaylandSatellite,
@@ -203,6 +206,7 @@ where
                 "blur" => m_merge!(blur),
                 "gestures" => m_merge!(gestures),
                 "zoom" => m_merge!(zoom),
+                "screen-filter" => m_merge!(screen_filter),
                 "overview" => m_merge!(overview),
                 "xwayland-satellite" => m_merge!(xwayland_satellite),
                 "switch-events" => m_merge!(switch_events),
@@ -640,6 +644,31 @@ mod tests {
 
     use super::*;
     use crate::animations::{Curve, Kind};
+
+    #[test]
+    fn parse_screen_filter() {
+        let cfg = Config::parse_mem("screen-filter { invert; dim-brightness 0.5; }").unwrap();
+        assert!(cfg.screen_filter.invert);
+        assert_eq!(cfg.screen_filter.dim_brightness, 0.5);
+        let cfg = Config::parse_mem("").unwrap();
+        assert_eq!(
+            cfg.screen_filter,
+            ScreenFilter {
+                invert: false,
+                dim_brightness: 0.35
+            }
+        );
+        assert!(Config::parse_mem("screen-filter { dim-brightness 1.5; }").is_err());
+        for action in [
+            "toggle-invert",
+            "toggle-screen-dim",
+            "screen-dim-on",
+            "screen-dim-off",
+        ] {
+            Config::parse_mem(&format!("binds {{\n Mod+I {{ {action}; }}\n}}"))
+                .unwrap_or_else(|e| panic!("{action}: {e:?}"));
+        }
+    }
 
     #[test]
     fn parse_zoom_section() {
@@ -1763,6 +1792,10 @@ mod tests {
             zoom: Zoom {
                 step: 1.0,
                 max: 10.0,
+            },
+            screen_filter: ScreenFilter {
+                invert: false,
+                dim_brightness: 0.35,
             },
             overview: Overview {
                 zoom: 0.5,

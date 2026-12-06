@@ -2251,6 +2251,22 @@ impl State {
             Action::ZoomOut => self.zoom_action(|z, cfg| stepped_zoom(z, ZoomStep::Out, cfg)),
             Action::ZoomReset => self.zoom_action(|_, _| MIN_ZOOM),
             Action::SetZoom(FloatOrInt(level)) => self.zoom_action(|_, cfg| clamp_zoom(level, cfg)),
+            Action::ToggleInvert => {
+                self.niri.screen_filter.invert = !self.niri.screen_filter.invert;
+                self.niri.queue_redraw_all();
+            }
+            Action::ToggleScreenDim => {
+                self.niri.screen_filter.dim = !self.niri.screen_filter.dim;
+                self.niri.queue_redraw_all();
+            }
+            Action::ScreenDimOn => {
+                self.niri.screen_filter.dim = true;
+                self.niri.queue_redraw_all();
+            }
+            Action::ScreenDimOff => {
+                self.niri.screen_filter.dim = false;
+                self.niri.queue_redraw_all();
+            }
             Action::ToggleOverview => {
                 self.niri.layout.toggle_overview();
                 self.niri.queue_redraw_all();
@@ -4636,6 +4652,11 @@ fn allowed_when_locked(action: &Action) -> bool {
             | Action::ZoomOut
             | Action::ZoomReset
             | Action::SetZoom(_)
+            // The screen filter must stay on the lock screen.
+            | Action::ToggleInvert
+            | Action::ToggleScreenDim
+            | Action::ScreenDimOn
+            | Action::ScreenDimOff
     )
 }
 
@@ -4651,6 +4672,10 @@ fn allowed_during_screenshot(action: &Action) -> bool {
             | Action::ZoomOut
             | Action::ZoomReset
             | Action::SetZoom(_)
+            | Action::ToggleInvert
+            | Action::ToggleScreenDim
+            | Action::ScreenDimOn
+            | Action::ScreenDimOff
             // The screenshot UI can handle these.
             | Action::MoveColumnLeft
             | Action::MoveColumnLeftOrToMonitorLeft

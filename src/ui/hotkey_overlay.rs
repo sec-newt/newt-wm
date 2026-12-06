@@ -484,6 +484,10 @@ fn action_name(action: &Action) -> String {
         Action::ZoomIn => String::from("Zoom In"),
         Action::ZoomOut => String::from("Zoom Out"),
         Action::ZoomReset => String::from("Reset Zoom"),
+        Action::ToggleInvert => String::from("Toggle Screen Invert"),
+        Action::ToggleScreenDim | Action::ScreenDimOn | Action::ScreenDimOff => {
+            String::from("Toggle Screen Dim")
+        }
         Action::Screenshot(_, _) => String::from("Take a Screenshot"),
         Action::Spawn(args) => format!(
             "Spawn <span face='monospace' bgcolor='#000000'>{}</span>",

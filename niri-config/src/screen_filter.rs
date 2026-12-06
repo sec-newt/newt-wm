@@ -1,0 +1,32 @@
+use crate::utils::MergeWith;
+use crate::FloatOrInt;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScreenFilter {
+    pub invert: bool,
+    pub dim_brightness: f64,
+}
+
+impl Default for ScreenFilter {
+    fn default() -> Self {
+        Self {
+            invert: false,
+            dim_brightness: 0.35,
+        }
+    }
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
+pub struct ScreenFilterPart {
+    #[knuffel(child)]
+    pub invert: bool,
+    #[knuffel(child, unwrap(argument))]
+    pub dim_brightness: Option<FloatOrInt<0, 1>>,
+}
+
+impl MergeWith<ScreenFilterPart> for ScreenFilter {
+    fn merge_with(&mut self, part: &ScreenFilterPart) {
+        self.invert |= part.invert;
+        merge!((self, part), dim_brightness);
+    }
+}
