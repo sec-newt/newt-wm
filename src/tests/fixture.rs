@@ -82,6 +82,12 @@ impl Fixture {
         niri.layout.focus_output(output);
     }
 
+    /// Moves the pointer to the center of output `n` through the same path as warps.
+    pub fn niri_move_pointer_to_output(&mut self, n: u8) {
+        let output = self.niri_output(n);
+        self.niri_state().move_cursor_to_output(&output);
+    }
+
     pub fn niri_complete_animations(&mut self) {
         let niri = self.niri();
         niri.clock.set_complete_instantly(true);

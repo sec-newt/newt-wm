@@ -43,6 +43,7 @@ pub mod recent_windows;
 pub mod utils;
 pub mod window_rule;
 pub mod workspace;
+pub mod zoom;
 
 pub use crate::animations::{Animation, Animations};
 pub use crate::appearance::*;
@@ -63,6 +64,7 @@ pub use crate::window_rule::{
     FloatingPosition, PopupsRule, RelativeTo, ResolvedPopupsRules, WindowRule,
 };
 pub use crate::workspace::{Workspace, WorkspaceLayoutPart};
+pub use crate::zoom::Zoom;
 
 const RECURSION_LIMIT: u8 = 10;
 
@@ -82,6 +84,7 @@ pub struct Config {
     pub animations: Animations,
     pub blur: Blur,
     pub gestures: Gestures,
+    pub zoom: Zoom,
     pub overview: Overview,
     pub environment: Environment,
     pub xwayland_satellite: XwaylandSatellite,
@@ -199,6 +202,7 @@ where
                 "animations" => m_merge!(animations),
                 "blur" => m_merge!(blur),
                 "gestures" => m_merge!(gestures),
+                "zoom" => m_merge!(zoom),
                 "overview" => m_merge!(overview),
                 "xwayland-satellite" => m_merge!(xwayland_satellite),
                 "switch-events" => m_merge!(switch_events),
@@ -635,6 +639,84 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+    use crate::animations::{Curve, Kind};
+
+    #[test]
+    fn parse_zoom_section() {
+        let c = Config::parse_mem("zoom { step 0.5; max 6; }").unwrap();
+        assert_eq!(c.zoom.step, 0.5);
+        assert_eq!(c.zoom.max, 6.0);
+    }
+
+    #[test]
+    fn set_zoom_bind_accepts_int_and_float() {
+        use crate::binds::Action;
+
+        for (text, want) in [("3", 3.0), ("2.5", 2.5)] {
+            let c = Config::parse_mem(&format!("binds {{\n Mod+Z {{ set-zoom {text}; }}\n}}"))
+                .unwrap_or_else(|e| panic!("set-zoom {text}: {e:?}"));
+            let bind = c.binds.0.first().unwrap();
+            assert_eq!(bind.action, Action::SetZoom(FloatOrInt(want)));
+        }
+    }
+
+    #[test]
+    fn zoom_defaults() {
+        let c = Config::parse_mem("").unwrap();
+        assert_eq!(c.zoom.step, 1.0);
+        assert_eq!(c.zoom.max, 10.0);
+    }
+
+    #[test]
+    fn zoom_max_below_one_is_rejected() {
+        assert!(Config::parse_mem("zoom { max 0.5; }").is_err());
+    }
+
+    #[test]
+    fn zoom_step_zero_is_rejected() {
+        assert!(Config::parse_mem("zoom { step 0; }").is_err());
+        assert!(Config::parse_mem("zoom { step 0.0; }").is_err());
+        assert!(Config::parse_mem("zoom { step -1; }").is_err());
+    }
+
+    #[test]
+    fn zoom_step_and_max_above_bounds_are_rejected() {
+        assert!(Config::parse_mem("zoom { step 11; }").is_err());
+        assert!(Config::parse_mem("zoom { max 101; }").is_err());
+    }
+
+    #[test]
+    fn zoom_non_finite_is_rejected() {
+        // KDL has no literal for NaN/inf; bare words are strings and are rejected by the
+        // numeric decoder, so non-finite values cannot reach `Zoom`.
+        assert!(Config::parse_mem("zoom { step nan; }").is_err());
+        assert!(Config::parse_mem("zoom { max inf; }").is_err());
+        assert!(Config::parse_mem("zoom { max \"nan\"; }").is_err());
+    }
+
+    #[test]
+    fn parse_zoom_animation() {
+        let c = Config::parse_mem(
+            r#"animations {
+                zoom { duration-ms 150; curve "linear"; }
+            }"#,
+        )
+        .unwrap();
+        let Kind::Easing(e) = c.animations.zoom.0.kind else {
+            panic!("expected easing")
+        };
+        assert_eq!(e.duration_ms, 150);
+    }
+
+    #[test]
+    fn zoom_animation_default() {
+        let c = Config::parse_mem("").unwrap();
+        let Kind::Easing(e) = c.animations.zoom.0.kind else {
+            panic!("expected easing")
+        };
+        assert_eq!(e.duration_ms, 300);
+        assert_eq!(e.curve, Curve::CubicBezier(0.25, 1.0, 0.5, 1.0));
+    }
 
     #[test]
     fn can_create_default_config() {
@@ -1635,6 +1717,22 @@ mod tests {
                         ),
                     },
                 ),
+                zoom: ZoomAnim(
+                    Animation {
+                        off: false,
+                        kind: Easing(
+                            EasingParams {
+                                duration_ms: 300,
+                                curve: CubicBezier(
+                                    0.25,
+                                    1.0,
+                                    0.5,
+                                    1.0,
+                                ),
+                            },
+                        ),
+                    },
+                ),
             },
             blur: Blur {
                 off: false,
@@ -1661,6 +1759,10 @@ mod tests {
                     bottom_left: false,
                     bottom_right: false,
                 },
+            },
+            zoom: Zoom {
+                step: 1.0,
+                max: 10.0,
             },
             overview: Overview {
                 zoom: 0.5,

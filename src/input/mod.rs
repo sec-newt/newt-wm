@@ -7,7 +7,8 @@ use std::time::Duration;
 use calloop::timer::{TimeoutAction, Timer};
 use input::event::gesture::GestureEventCoordinates as _;
 use niri_config::{
-    Action, Bind, Binds, Config, Key, ModKey, Modifiers, MruDirection, SwitchBinds, Trigger,
+    Action, Bind, Binds, Config, FloatOrInt, Key, ModKey, Modifiers, MruDirection, SwitchBinds,
+    Trigger,
 };
 use niri_ipc::LayoutSwitchTarget;
 use smithay::backend::input::{
@@ -54,6 +55,7 @@ use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
 use crate::utils::spawning::{spawn, spawn_sh};
 use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
+use crate::zoom::{clamp_zoom, stepped_zoom, ZoomStep, MIN_ZOOM};
 
 pub mod backend_ext;
 pub mod move_grab;
@@ -2245,6 +2247,10 @@ impl State {
             Action::StopCast(session_id) => {
                 self.niri.stop_cast(CastSessionId::from(session_id));
             }
+            Action::ZoomIn => self.zoom_action(|z, cfg| stepped_zoom(z, ZoomStep::In, cfg)),
+            Action::ZoomOut => self.zoom_action(|z, cfg| stepped_zoom(z, ZoomStep::Out, cfg)),
+            Action::ZoomReset => self.zoom_action(|_, _| MIN_ZOOM),
+            Action::SetZoom(FloatOrInt(level)) => self.zoom_action(|_, cfg| clamp_zoom(level, cfg)),
             Action::ToggleOverview => {
                 self.niri.layout.toggle_overview();
                 self.niri.queue_redraw_all();
@@ -2383,6 +2389,27 @@ impl State {
                 }
             }
         }
+    }
+
+    fn zoom_action(&mut self, new_level: impl FnOnce(f64, &niri_config::Zoom) -> f64) {
+        // The focal point is only updated on cursor movement; refresh it so that a fresh output
+        // state (startup, hot-plug) zooms towards the cursor rather than the top-left corner.
+        self.niri.update_zoom_focal();
+
+        let Some(output) = self.niri.zoom_output_for_action() else {
+            return;
+        };
+        let (zoom_cfg, anim_cfg) = {
+            let config = self.niri.config.borrow();
+            (config.zoom, config.animations.zoom.0)
+        };
+        let clock = self.niri.clock.clone();
+        let Some(state) = self.niri.output_state.get_mut(&output) else {
+            return;
+        };
+        let level = new_level(state.zoom.target(), &zoom_cfg);
+        state.zoom.set_target(level, zoom_cfg.max, clock, anim_cfg);
+        self.niri.queue_redraw(&output);
     }
 
     fn on_pointer_motion<I: InputBackend>(&mut self, event: I::PointerMotionEvent) {
@@ -2630,6 +2657,8 @@ impl State {
             }
         }
 
+        self.niri.update_zoom_focal();
+
         // Redraw to update the cursor position.
         // FIXME: redraw only outputs overlapping the cursor.
         self.niri.queue_redraw_all();
@@ -2727,6 +2756,8 @@ impl State {
                 self.niri.layout.dnd_update(output, pos_within_output);
             }
         }
+
+        self.niri.update_zoom_focal();
 
         // Redraw to update the cursor position.
         // FIXME: redraw only outputs overlapping the cursor.
@@ -3572,6 +3603,8 @@ impl State {
             self.niri.tablet_cursor_location = Some(pos);
         }
 
+        self.niri.update_zoom_focal();
+
         // Redraw to update the cursor position.
         // FIXME: redraw only outputs overlapping the cursor.
         self.niri.queue_redraw_all();
@@ -4053,7 +4086,9 @@ impl State {
         &self,
         evt: &impl AbsolutePositionEvent<I>,
     ) -> Option<Point<f64, Logical>> {
-        self.compute_absolute_location(evt, self.niri.output_for_touch())
+        let pos = self.compute_absolute_location(evt, self.niri.output_for_touch())?;
+        // Touch the content drawn under the finger, not what's there at 1x.
+        Some(self.niri.unzoom_position(pos))
     }
 
     fn on_touch_down<I: InputBackend>(&mut self, evt: I::TouchDownEvent) {
@@ -4596,6 +4631,11 @@ fn allowed_when_locked(action: &Action) -> bool {
             | Action::PowerOnMonitors
             | Action::SwitchLayout(_)
             | Action::ToggleKeyboardShortcutsInhibit
+            // Zoom only changes how the output is drawn.
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::ZoomReset
+            | Action::SetZoom(_)
     )
 }
 
@@ -4607,6 +4647,10 @@ fn allowed_during_screenshot(action: &Action) -> bool {
             | Action::Suspend
             | Action::PowerOffMonitors
             | Action::PowerOnMonitors
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::ZoomReset
+            | Action::SetZoom(_)
             // The screenshot UI can handle these.
             | Action::MoveColumnLeft
             | Action::MoveColumnLeftOrToMonitorLeft
@@ -5074,6 +5118,22 @@ mod tests {
 
     use super::*;
     use crate::animation::Clock;
+
+    #[test]
+    fn zoom_actions_allowed_when_locked_and_in_screenshot_ui() {
+        for action in [
+            Action::ZoomIn,
+            Action::ZoomOut,
+            Action::ZoomReset,
+            Action::SetZoom(FloatOrInt(2.0)),
+        ] {
+            assert!(allowed_when_locked(&action), "{action:?} when locked");
+            assert!(
+                allowed_during_screenshot(&action),
+                "{action:?} in screenshot"
+            );
+        }
+    }
 
     #[test]
     fn bindings_suppress_keys() {

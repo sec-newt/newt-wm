@@ -908,6 +908,18 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         session_id: u64,
     },
+    /// Zoom in on the output under the cursor.
+    ZoomIn {},
+    /// Zoom out on the output under the cursor.
+    ZoomOut {},
+    /// Reset the zoom of the output under the cursor to 1.0.
+    ZoomReset {},
+    /// Set the zoom level of the output under the cursor.
+    SetZoom {
+        /// Zoom level, clamped to 1.0 through the configured maximum.
+        #[cfg_attr(feature = "clap", arg())]
+        level: f64,
+    },
     /// Toggle (open/close) the Overview.
     ToggleOverview {},
     /// Open the Overview.

@@ -153,6 +153,7 @@ use crate::protocols::screencopy::{Screencopy, ScreencopyBuffer, ScreencopyManag
 use crate::protocols::virtual_pointer::VirtualPointerManagerState;
 use crate::render_helpers::blur::BlurOptions;
 use crate::render_helpers::debug::push_opaque_regions;
+use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenData, OffscreenRenderElement};
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
@@ -183,6 +184,7 @@ use crate::utils::{
 };
 use crate::window::mapped::MappedId;
 use crate::window::{InitialConfigureState, Mapped, ResolvedWindowRules, Unmapped, WindowRef};
+use crate::zoom::{clamp_focal, map_from_screen, merge_offscreen_states, OutputZoom, MIN_ZOOM};
 
 const CLEAR_COLOR_LOCKED: [f32; 4] = [0.3, 0.1, 0.1, 1.];
 
@@ -451,6 +453,14 @@ pub struct OutputState {
     pub on_demand_vrr_enabled: bool,
     // After the last redraw, some ongoing animations still remain.
     pub unfinished_animations_remain: bool,
+    /// Built-in magnifier state for this output.
+    pub zoom: OutputZoom,
+    /// Offscreen buffer the zoomed output contents are rendered into.
+    pub zoom_offscreen: OffscreenBuffer,
+    /// Render states from the last on-screen render into `zoom_offscreen`.
+    ///
+    /// `None` when the last on-screen render wasn't zoomed.
+    pub zoom_offscreen_data: RefCell<Option<OffscreenData>>,
     /// Last sequence received in a vblank event.
     pub last_drm_sequence: Option<u32>,
     pub vblank_throttle: VBlankThrottle,
@@ -877,6 +887,8 @@ impl State {
         self.niri.maybe_activate_pointer_constraint();
 
         // We do not show the pointer on programmatic or keyboard movement.
+
+        self.niri.update_zoom_focal();
 
         // FIXME: granular
         self.niri.queue_redraw_all();
@@ -2864,6 +2876,9 @@ impl Niri {
             redraw_state: RedrawState::Idle,
             on_demand_vrr_enabled: false,
             unfinished_animations_remain: false,
+            zoom: OutputZoom::new(),
+            zoom_offscreen: OffscreenBuffer::default(),
+            zoom_offscreen_data: RefCell::new(None),
             frame_clock: FrameClock::new(refresh_interval, vrr),
             last_drm_sequence: None,
             vblank_throttle: VBlankThrottle::new(self.event_loop.clone(), name.connector.clone()),
@@ -3039,6 +3054,55 @@ impl Niri {
         backend.set_monitors_active(true);
 
         self.queue_redraw_all();
+    }
+
+    /// Global location of the cursor that is currently drawn (tablet cursor or pointer).
+    fn cursor_location(&self) -> Point<f64, Logical> {
+        self.tablet_cursor_location
+            .unwrap_or_else(|| self.seat.get_pointer().unwrap().current_location())
+    }
+
+    /// Output a zoom action applies to: the one under the cursor, else the active one.
+    pub fn zoom_output_for_action(&self) -> Option<Output> {
+        if let Some((output, _)) = self.output_under(self.cursor_location()) {
+            return Some(output.clone());
+        }
+        self.layout.active_output().cloned()
+    }
+
+    /// Points the focal point of the output under the cursor at the cursor.
+    pub fn update_zoom_focal(&mut self) {
+        let Some((output, local)) = self.output_under(self.cursor_location()) else {
+            return;
+        };
+        let output = output.clone();
+        let Some(state) = self.output_state.get_mut(&output) else {
+            return;
+        };
+        state.zoom.set_focal(local);
+        if state.zoom.is_active() {
+            self.queue_redraw(&output);
+        }
+    }
+
+    /// Maps a global on-screen position to the global position of the content drawn there,
+    /// undoing the zoom of the output it's on.
+    ///
+    /// For input that doesn't move the zoom focal point, such as touch. Pointer input needs
+    /// nothing, since the point under the cursor is the focal point and doesn't move.
+    pub fn unzoom_position(&self, pos: Point<f64, Logical>) -> Point<f64, Logical> {
+        let Some((output, local)) = self.output_under(pos) else {
+            return pos;
+        };
+        let Some(state) = self.output_state.get(output) else {
+            return pos;
+        };
+        let zoom = state.zoom.current();
+        if !(zoom > MIN_ZOOM) {
+            return pos;
+        }
+        let focal = clamp_focal(state.zoom.focal(), output_size(output));
+        pos - local + map_from_screen(local, focal, zoom)
     }
 
     pub fn output_under(&self, pos: Point<f64, Logical>) -> Option<(&Output, Point<f64, Logical>)> {
@@ -4059,6 +4123,7 @@ impl Niri {
         self.window_mru_ui.advance_animations();
 
         for state in self.output_state.values_mut() {
+            state.zoom.advance_animations();
             if let Some(transition) = &mut state.screen_transition {
                 if transition.is_done() {
                     state.screen_transition = None;
@@ -4159,11 +4224,40 @@ impl Niri {
         elements
     }
 
+    /// Renders an output for display on screen, magnified if its zoom is active.
+    ///
+    /// Only the backends' on-screen renders go through here. Every other render (screenshots,
+    /// screen transitions, color picking, screencasts) uses [`Niri::render`] and stays unzoomed,
+    /// so that their results don't get magnified a second time when shown on screen.
+    pub fn render_for_display_to_vec<R: NiriRenderer>(
+        &self,
+        ctx: RenderCtx<R>,
+        output: &Output,
+        include_pointer: bool,
+    ) -> Vec<OutputRenderElements<R>> {
+        let mut elements = Vec::new();
+        self.render_impl(ctx, output, include_pointer, true, &mut |elem| {
+            elements.push(elem)
+        });
+        elements
+    }
+
     pub fn render<R: NiriRenderer>(
+        &self,
+        ctx: RenderCtx<R>,
+        output: &Output,
+        include_pointer: bool,
+        push: &mut dyn FnMut(OutputRenderElements<R>),
+    ) {
+        self.render_impl(ctx, output, include_pointer, false, push);
+    }
+
+    fn render_impl<R: NiriRenderer>(
         &self,
         mut ctx: RenderCtx<R>,
         output: &Output,
         include_pointer: bool,
+        for_display: bool,
         push: &mut dyn FnMut(OutputRenderElements<R>),
     ) {
         let _span = tracy_client::span!("Niri::render");
@@ -4184,9 +4278,76 @@ impl Niri {
         let state = self.output_state.get(output).unwrap();
         ctx.xray = Some(&state.xray);
 
-        self.render_inner(ctx, output, include_pointer, push);
+        let zoomed = for_display && self.render_zoomed(ctx.r(), output, include_pointer, push);
+        if !zoomed {
+            self.render_inner(ctx, output, include_pointer, push);
+        }
 
         self.clear_xray_elements(output);
+    }
+
+    /// Renders the output magnified around the zoom focal point, through the zoom offscreen.
+    ///
+    /// Returns `false` without pushing anything when the output isn't zoomed, or when the
+    /// offscreen render failed; the caller then renders unzoomed. Records the offscreen states in
+    /// `zoom_offscreen_data` so that surfaces inside the offscreen keep getting frame callbacks.
+    fn render_zoomed<R: NiriRenderer>(
+        &self,
+        mut ctx: RenderCtx<R>,
+        output: &Output,
+        include_pointer: bool,
+        push: &mut dyn FnMut(OutputRenderElements<R>),
+    ) -> bool {
+        let state = self.output_state.get(output).unwrap();
+        state.zoom_offscreen_data.replace(None);
+
+        let zoom = state.zoom.current();
+        // Written so that a NaN level also skips zooming.
+        #[allow(clippy::neg_cmp_op_on_partial_ord)]
+        if ctx.target != RenderTarget::Output || !(zoom > MIN_ZOOM) {
+            return false;
+        }
+
+        let _span = tracy_client::span!("Niri::render_zoomed");
+
+        // All coordinates here are in the output's logical space, before the output transform,
+        // same as for every other output element; the output damage tracker applies the
+        // transform when drawing the final frame, so rotated outputs need nothing special.
+        let output_scale = Scale::from(output.current_scale().fractional_scale());
+        let output_geo =
+            Rectangle::from_size(output_size(output)).to_physical_precise_round(output_scale);
+
+        let mut gles = ctx.as_gles();
+        let mut elems = Vec::new();
+        // The pointer is rendered inside, so it gets magnified along with everything else.
+        self.render_inner(gles.r(), output, include_pointer, &mut |elem| {
+            // Only what's on the output can be magnified into view. Cropping also keeps the
+            // offscreen texture no larger than the output.
+            if let Some(elem) = CropRenderElement::from_element(elem, output_scale, output_geo) {
+                elems.push(elem);
+            }
+        });
+
+        match state
+            .zoom_offscreen
+            .render(gles.renderer, output_scale, &elems)
+        {
+            Ok((elem, _sync, data)) => {
+                state.zoom_offscreen_data.replace(Some(data));
+
+                // Scaling about the focal point keeps the point under the cursor fixed, matching
+                // zoom::map_to_screen().
+                let focal = clamp_focal(state.zoom.focal(), output_size(output))
+                    .to_physical_precise_round(output_scale);
+                let elem = RescaleRenderElement::from_element(elem, focal, zoom);
+                push(OutputRenderElements::Magnified(elem));
+                true
+            }
+            Err(err) => {
+                warn!("error rendering zoomed output to offscreen, rendering unzoomed: {err:?}");
+                false
+            }
+        }
     }
 
     fn render_inner<R: NiriRenderer>(
@@ -4602,6 +4763,7 @@ impl Niri {
             state.unfinished_animations_remain |= self.screenshot_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= self.window_mru_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= state.screen_transition.is_some();
+            state.unfinished_animations_remain |= state.zoom.are_animations_ongoing();
 
             // Also keep redrawing if the current cursor is animated.
             state.unfinished_animations_remain |= self
@@ -4740,6 +4902,11 @@ impl Niri {
         output: &Output,
         render_element_states: &RenderElementStates,
     ) {
+        // Surfaces drawn inside the zoom offscreen are only in the offscreen's states.
+        let zoom_data = self.output_state[output].zoom_offscreen_data.borrow();
+        let merged_states = merge_offscreen_states(render_element_states, zoom_data.as_ref());
+        let render_element_states = &*merged_states;
+
         // FIXME: potentially tweak the compare function. The default one currently always prefers a
         // higher refresh-rate output, which is not always desirable (i.e. with a very small
         // overlap).
@@ -5176,6 +5343,11 @@ impl Niri {
         output: &Output,
         render_element_states: &RenderElementStates,
     ) -> OutputPresentationFeedback {
+        // Surfaces drawn inside the zoom offscreen are only in the offscreen's states.
+        let zoom_data = self.output_state[output].zoom_offscreen_data.borrow();
+        let merged_states = merge_offscreen_states(render_element_states, zoom_data.as_ref());
+        let render_element_states = &*merged_states;
+
         let mut feedback = OutputPresentationFeedback::new(output);
 
         if let CursorImageStatus::Surface(surface) = &self.cursor_manager.cursor_image() {
@@ -6526,5 +6698,7 @@ niri_render_elements! {
         Texture = PrimaryGpuTextureRenderElement,
         // Used for the CPU-rendered panels.
         RelocatedMemoryBuffer = RelocateRenderElement<MemoryRenderBufferRenderElement<R>>,
+        // The zoomed output, magnified about the zoom focal point.
+        Magnified = RescaleRenderElement<OffscreenRenderElement>,
     }
 }

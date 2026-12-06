@@ -62,6 +62,11 @@ animations {
     recent-windows-close {
         spring damping-ratio=1.0 stiffness=800 epsilon=0.001
     }
+
+    zoom {
+        duration-ms 300
+        curve "cubic-bezier" 0.25 1.0 0.5 1.0
+    }
 }
 ```
 
@@ -436,6 +441,21 @@ The close fade-out animation of the recent windows switcher.
 animations {
     recent-windows-close {
         spring damping-ratio=1.0 stiffness=800 epsilon=0.001
+    }
+}
+```
+
+#### `zoom`
+
+The animation of the screen magnifier level changing.
+See [Zoom](./Configuration:-Zoom.md).
+With `animations { off; }`, zoom changes are instant.
+
+```kdl
+animations {
+    zoom {
+        duration-ms 300
+        curve "cubic-bezier" 0.25 1.0 0.5 1.0
     }
 }
 ```
