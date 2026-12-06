@@ -20,6 +20,7 @@ pub struct Animations {
     pub overview_open_close: OverviewOpenCloseAnim,
     pub recent_windows_close: RecentWindowsCloseAnim,
     pub zoom: ZoomAnim,
+    pub focus_flash: FocusFlashAnim,
 }
 
 impl Default for Animations {
@@ -39,6 +40,7 @@ impl Default for Animations {
             overview_open_close: Default::default(),
             recent_windows_close: Default::default(),
             zoom: Default::default(),
+            focus_flash: Default::default(),
         }
     }
 }
@@ -75,6 +77,8 @@ pub struct AnimationsPart {
     pub recent_windows_close: Option<RecentWindowsCloseAnim>,
     #[knuffel(child)]
     pub zoom: Option<ZoomAnim>,
+    #[knuffel(child)]
+    pub focus_flash: Option<FocusFlashAnim>,
 }
 
 impl MergeWith<AnimationsPart> for Animations {
@@ -102,6 +106,7 @@ impl MergeWith<AnimationsPart> for Animations {
             overview_open_close,
             recent_windows_close,
             zoom,
+            focus_flash,
         );
     }
 }
@@ -331,6 +336,21 @@ impl Default for ZoomAnim {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FocusFlashAnim(pub Animation);
+
+impl Default for FocusFlashAnim {
+    fn default() -> Self {
+        Self(Animation {
+            off: false,
+            kind: Kind::Easing(EasingParams {
+                duration_ms: 300,
+                curve: Curve::EaseOutCubic,
+            }),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RecentWindowsCloseAnim(pub Animation);
 
 impl Default for RecentWindowsCloseAnim {
@@ -530,6 +550,21 @@ where
 }
 
 impl<S> knuffel::Decode<S> for ZoomAnim
+where
+    S: knuffel::traits::ErrorSpan,
+{
+    fn decode_node(
+        node: &knuffel::ast::SpannedNode<S>,
+        ctx: &mut knuffel::decode::Context<S>,
+    ) -> Result<Self, DecodeError<S>> {
+        let default = Self::default().0;
+        Ok(Self(Animation::decode_node(node, ctx, default, |_, _| {
+            Ok(false)
+        })?))
+    }
+}
+
+impl<S> knuffel::Decode<S> for FocusFlashAnim
 where
     S: knuffel::traits::ErrorSpan,
 {

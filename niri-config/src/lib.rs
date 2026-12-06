@@ -643,7 +643,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::animations::{Curve, Kind};
+    use crate::animations::{Curve, EasingParams, Kind};
 
     #[test]
     fn parse_dim_inactive() {
@@ -671,6 +671,53 @@ mod tests {
         );
         assert!(Config::parse_mem("layout {\n dim-inactive { strength 1.5; }\n}").is_err());
         Config::parse_mem("binds {\n Mod+D { toggle-dim-inactive; }\n}").unwrap();
+    }
+
+    #[test]
+    fn parse_focus_flash() {
+        let cfg = Config::parse_mem("layout {\n focus-flash { off; }\n}").unwrap();
+        assert!(cfg.layout.focus_flash.off);
+        assert!(!Config::parse_mem("").unwrap().layout.focus_flash.off);
+
+        assert_eq!(
+            Config::parse_mem("").unwrap().layout.focus_flash,
+            FocusFlash {
+                off: false,
+                color: Color::new_unpremul(0., 240. / 255., 1., 0.35),
+            }
+        );
+        let cfg = Config::parse_mem("layout {\n focus-flash { color \"#ff000080\"; }\n}").unwrap();
+        assert_eq!(
+            cfg.layout.focus_flash,
+            FocusFlash {
+                off: false,
+                color: Color::from_rgba8_unpremul(255, 0, 0, 128),
+            }
+        );
+
+        let cfg = Config::parse_mem(
+            "animations {\n focus-flash { duration-ms 500; curve \"linear\"; }\n}",
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.animations.focus_flash.0.kind,
+            Kind::Easing(EasingParams {
+                duration_ms: 500,
+                curve: Curve::Linear,
+            })
+        );
+        assert_eq!(
+            Config::parse_mem("").unwrap().animations.focus_flash.0,
+            Animation {
+                off: false,
+                kind: Kind::Easing(EasingParams {
+                    duration_ms: 300,
+                    curve: Curve::EaseOutCubic,
+                }),
+            }
+        );
+
+        Config::parse_mem("binds {\n Mod+F { toggle-focus-flash; }\n}").unwrap();
     }
 
     #[test]
@@ -1556,6 +1603,15 @@ mod tests {
                     off: false,
                     strength: 0.3,
                 },
+                focus_flash: FocusFlash {
+                    off: false,
+                    color: Color {
+                        r: 0.0,
+                        g: 0.9411765,
+                        b: 1.0,
+                        a: 0.35,
+                    },
+                },
                 preset_column_widths: [
                     Proportion(
                         0.25,
@@ -1790,6 +1846,17 @@ mod tests {
                                     0.5,
                                     1.0,
                                 ),
+                            },
+                        ),
+                    },
+                ),
+                focus_flash: FocusFlashAnim(
+                    Animation {
+                        off: false,
+                        kind: Easing(
+                            EasingParams {
+                                duration_ms: 300,
+                                curve: EaseOutCubic,
                             },
                         ),
                     },

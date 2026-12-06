@@ -489,6 +489,7 @@ fn action_name(action: &Action) -> String {
             String::from("Toggle Screen Dim")
         }
         Action::ToggleDimInactive => String::from("Toggle Dimming Unfocused Windows"),
+        Action::ToggleFocusFlash => String::from("Toggle Focus Flash"),
         Action::Screenshot(_, _) => String::from("Take a Screenshot"),
         Action::Spawn(args) => format!(
             "Spawn <span face='monospace' bgcolor='#000000'>{}</span>",

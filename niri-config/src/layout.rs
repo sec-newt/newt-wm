@@ -15,6 +15,7 @@ pub struct Layout {
     pub tab_indicator: TabIndicator,
     pub insert_hint: InsertHint,
     pub dim_inactive: DimInactive,
+    pub focus_flash: FocusFlash,
     pub preset_column_widths: Vec<PresetSize>,
     pub default_column_width: Option<PresetSize>,
     pub preset_window_heights: Vec<PresetSize>,
@@ -36,6 +37,7 @@ impl Default for Layout {
             tab_indicator: TabIndicator::default(),
             insert_hint: InsertHint::default(),
             dim_inactive: DimInactive::default(),
+            focus_flash: FocusFlash::default(),
             preset_column_widths: vec![
                 PresetSize::Proportion(1. / 3.),
                 PresetSize::Proportion(0.5),
@@ -68,6 +70,7 @@ impl MergeWith<LayoutPart> for Layout {
             tab_indicator,
             insert_hint,
             dim_inactive,
+            focus_flash,
             always_center_single_column,
             empty_workspace_above_first,
             gaps,
@@ -111,6 +114,8 @@ pub struct LayoutPart {
     pub insert_hint: Option<InsertHintPart>,
     #[knuffel(child)]
     pub dim_inactive: Option<DimInactivePart>,
+    #[knuffel(child)]
+    pub focus_flash: Option<FocusFlashPart>,
     #[knuffel(child, unwrap(children))]
     pub preset_column_widths: Option<Vec<PresetSize>>,
     #[knuffel(child)]
@@ -168,6 +173,44 @@ impl MergeWith<DimInactivePart> for DimInactive {
         }
 
         merge!((self, part), strength);
+    }
+}
+
+/// Briefly tints the window that receives keyboard focus from a keyboard action.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FocusFlash {
+    pub off: bool,
+    /// Color of the flash at its peak; its alpha is the peak opacity.
+    pub color: Color,
+}
+
+impl Default for FocusFlash {
+    fn default() -> Self {
+        Self {
+            off: false,
+            color: Color::new_unpremul(0., 240. / 255., 1., 0.35),
+        }
+    }
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
+pub struct FocusFlashPart {
+    #[knuffel(child)]
+    pub off: bool,
+    #[knuffel(child)]
+    pub on: bool,
+    #[knuffel(child)]
+    pub color: Option<Color>,
+}
+
+impl MergeWith<FocusFlashPart> for FocusFlash {
+    fn merge_with(&mut self, part: &FocusFlashPart) {
+        self.off |= part.off;
+        if part.on {
+            self.off = false;
+        }
+
+        merge_clone!((self, part), color);
     }
 }
 

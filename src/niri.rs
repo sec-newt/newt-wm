@@ -200,6 +200,11 @@ pub struct Niri {
     pub screen_filter: ScreenFilterState,
     /// Runtime overrides of the visual aids.
     pub visuals_override: VisualsOverride,
+    /// Whether the pending keyboard focus change comes from the pointer (or touch, or tablet).
+    ///
+    /// Set right before pointer-driven activation, and reset at the end of every
+    /// `update_keyboard_focus()`. Such focus changes don't get the focus flash.
+    pub focus_change_from_pointer: bool,
 
     /// Output config from the config file.
     ///
@@ -1288,8 +1293,16 @@ impl State {
                 surface: Some(surface),
             } = &focus
             {
-                if let Some((mapped, _)) = self.niri.layout.find_window_and_output_mut(surface) {
+                let mut flash = None;
+                if let Some((mapped, output)) = self.niri.layout.find_window_and_output_mut(surface)
+                {
                     mapped.set_is_focused(true);
+
+                    // Flash the window, unless the pointer focused it, since then the user is
+                    // already looking at it.
+                    if !self.niri.focus_change_from_pointer {
+                        flash = Some((mapped.window.clone(), output.cloned()));
+                    }
 
                     // If `mapped` does not have a focus timestamp, then the window is newly
                     // created/mapped and a timestamp is unconditionally created.
@@ -1323,6 +1336,13 @@ impl State {
                         {
                             self.niri.event_loop.remove(token);
                         }
+                    }
+                }
+
+                if let Some((window, output)) = flash {
+                    self.niri.layout.start_focus_flash_for_window(&window);
+                    if let Some(output) = output {
+                        self.niri.queue_redraw(&output);
                     }
                 }
             }
@@ -1387,6 +1407,8 @@ impl State {
             // FIXME: can be more granular.
             self.niri.queue_redraw_all();
         }
+
+        self.niri.focus_change_from_pointer = false;
     }
 
     /// Loads the xkb keymap from a file config setting.
@@ -2514,6 +2536,7 @@ impl Niri {
             config_file_output_config,
             screen_filter,
             visuals_override: VisualsOverride::default(),
+            focus_change_from_pointer: false,
             config_file_watcher: None,
 
             event_loop,
@@ -6418,6 +6441,7 @@ impl Niri {
 
         if let Some(output) = &new_focus.output {
             if current_focus.output.as_ref() != Some(output) {
+                self.focus_change_from_pointer = true;
                 self.layout.focus_output(output);
             }
         }
@@ -6446,6 +6470,7 @@ impl Niri {
                     }
                 }
 
+                self.focus_change_from_pointer = true;
                 self.layout.activate_window_without_raising(window);
                 self.layer_shell_on_demand_focus = None;
             }

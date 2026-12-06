@@ -65,6 +65,12 @@ pub struct Tile<W: LayoutElement> {
     /// Alpha of the dim overlay, or `None` when the window isn't dimmed.
     dim_alpha: Option<f32>,
 
+    /// The colored overlay that flashes when the window receives keyboard focus.
+    flash_overlay: SolidColorBuffer,
+
+    /// The focus flash animation, from 1 to 0.
+    focus_flash: Option<Animation>,
+
     /// Whether the tile should float upon unfullscreening.
     pub(super) restore_to_floating: bool,
 
@@ -203,6 +209,8 @@ impl<W: LayoutElement> Tile<W> {
             fullscreen_backdrop: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
             dim_overlay: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
             dim_alpha: None,
+            flash_overlay: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
+            focus_flash: None,
             restore_to_floating: false,
             floating_window_size: None,
             floating_pos: None,
@@ -240,6 +248,11 @@ impl<W: LayoutElement> Tile<W> {
         self.view_size = view_size;
         self.scale = scale;
         self.options = options;
+
+        // Stop an ongoing flash when focus-flash gets turned off.
+        if self.options.effective_focus_flash().off {
+            self.focus_flash = None;
+        }
 
         let round_max1 = |logical| round_logical_in_physical_max1(self.scale, logical);
 
@@ -447,10 +460,18 @@ impl<W: LayoutElement> Tile<W> {
                 self.alpha_animation = None;
             }
         }
+
+        if let Some(flash) = &self.focus_flash {
+            if flash.is_done() {
+                self.focus_flash = None;
+            }
+        }
     }
 
     pub fn are_animations_ongoing(&self) -> bool {
-        self.are_transitions_ongoing() || self.window.rules().baba_is_float == Some(true)
+        self.are_transitions_ongoing()
+            || self.focus_flash.is_some()
+            || self.window.rules().baba_is_float == Some(true)
     }
 
     pub fn are_transitions_ongoing(&self) -> bool {
@@ -548,6 +569,14 @@ impl<W: LayoutElement> Tile<W> {
 
         self.dim_alpha = dim_overlay_alpha(is_active, &self.options.effective_dim_inactive());
         self.dim_overlay.resize(self.animated_window_size());
+
+        // The buffer is opaque; the flash's alpha is applied when rendering.
+        let flash_color = Color {
+            a: 1.,
+            ..self.options.layout.focus_flash.color
+        };
+        self.flash_overlay
+            .update(self.animated_window_size(), flash_color);
     }
 
     /// Alpha of the dim-inactive overlay as of the last `update_render_elements()`.
@@ -582,6 +611,32 @@ impl<W: LayoutElement> Tile<W> {
             0.,
             self.options.animations.window_open.anim,
         )));
+    }
+
+    /// Starts the flash that shows this window received keyboard focus.
+    pub fn start_focus_flash(&mut self) {
+        if self.options.effective_focus_flash().off {
+            return;
+        }
+
+        self.focus_flash = Some(Animation::new(
+            self.clock.clone(),
+            1.,
+            0.,
+            0.,
+            self.options.animations.focus_flash.0,
+        ));
+    }
+
+    /// Current alpha of the focus flash overlay, or `None` when the window isn't flashing.
+    pub fn focus_flash_alpha(&self) -> Option<f32> {
+        let flash = self.focus_flash.as_ref()?;
+        if flash.is_done() {
+            return None;
+        }
+
+        let value = flash.clamped_value().clamp(0., 1.) as f32;
+        Some(self.options.layout.focus_flash.color.a * value)
     }
 
     pub fn resize_animation(&self) -> Option<&Animation> {
@@ -1100,38 +1155,52 @@ impl<W: LayoutElement> Tile<W> {
             &mut |elem| push(elem.into()),
         );
 
-        // Dim the inactive window. Elements go front to back, so this goes before the window to
-        // draw on top of it. Popups stay undimmed.
+        // Overlays on the window: the focus flash on top, then the inactive dim. Elements go front
+        // to back, so these go before the window to draw on top of it. Popups stay uncovered.
+        //
+        // They're display-only, so screencasts and screenshots don't show them. During the open
+        // and alpha animations this is rendered into an offscreen that gets the tile's alpha, so
+        // the overlays fade together with the window.
         let has_border_shader = BorderRenderElement::has_shader(ctx.renderer);
-        if let Some(alpha) = self.dim_alpha {
-            let size = area.size;
-            let radius = radius.fit_to(size.w as f32, size.h as f32);
-            if radius != CornerRadius::default() && has_border_shader {
-                // Match the rounded corners so they aren't darkened.
-                let color = Color::from_color32f(self.dim_overlay.color());
-                let elem = BorderRenderElement::new(
-                    size,
-                    Rectangle::from_size(size),
-                    GradientInterpolation::default(),
-                    color,
-                    color,
-                    0.,
-                    Rectangle::from_size(size),
-                    0.,
-                    radius,
-                    scale.x as f32,
-                    alpha,
-                )
-                .with_location(area.loc);
-                push(elem.into());
-            } else {
-                let elem = SolidColorRenderElement::from_buffer(
-                    &self.dim_overlay,
-                    area.loc,
-                    alpha,
-                    Kind::Unspecified,
-                );
-                push(elem.into());
+        if overlays_visible(ctx.target) {
+            let overlays = [
+                (&self.flash_overlay, self.focus_flash_alpha()),
+                (&self.dim_overlay, self.dim_alpha),
+            ];
+            for (buffer, alpha) in overlays {
+                let Some(alpha) = alpha else {
+                    continue;
+                };
+
+                let size = area.size;
+                let radius = radius.fit_to(size.w as f32, size.h as f32);
+                if radius != CornerRadius::default() && has_border_shader {
+                    // Match the rounded corners so they aren't covered.
+                    let color = Color::from_color32f(buffer.color());
+                    let elem = BorderRenderElement::new(
+                        size,
+                        Rectangle::from_size(size),
+                        GradientInterpolation::default(),
+                        color,
+                        color,
+                        0.,
+                        Rectangle::from_size(size),
+                        0.,
+                        radius,
+                        scale.x as f32,
+                        alpha,
+                    )
+                    .with_location(area.loc);
+                    push(elem.into());
+                } else {
+                    let elem = SolidColorRenderElement::from_buffer(
+                        buffer,
+                        area.loc,
+                        alpha,
+                        Kind::Unspecified,
+                    );
+                    push(elem.into());
+                }
             }
         }
 
@@ -1607,6 +1676,13 @@ impl<W: LayoutElement> Tile<W> {
     }
 }
 
+/// Whether the window overlays (dim-inactive and focus flash) are drawn for this render target.
+///
+/// They're aids for the person at the display, so screencasts and screenshots leave them out.
+pub fn overlays_visible(target: RenderTarget) -> bool {
+    target == RenderTarget::Output
+}
+
 /// Alpha of the black overlay that dims a window, or `None` when it shouldn't be dimmed.
 pub fn dim_overlay_alpha(is_active: bool, cfg: &DimInactive) -> Option<f32> {
     if is_active || cfg.off || cfg.strength == 0. {
@@ -1619,6 +1695,13 @@ pub fn dim_overlay_alpha(is_active: bool, cfg: &DimInactive) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlays_only_on_display() {
+        assert!(overlays_visible(RenderTarget::Output));
+        assert!(!overlays_visible(RenderTarget::Screencast));
+        assert!(!overlays_visible(RenderTarget::ScreenCapture));
+    }
 
     #[test]
     fn dim_overlay_only_on_inactive_when_enabled() {

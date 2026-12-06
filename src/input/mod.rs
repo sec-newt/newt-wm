@@ -2273,6 +2273,12 @@ impl State {
                 self.niri.layout.set_dim_inactive_disabled(disabled);
                 self.niri.queue_redraw_all();
             }
+            Action::ToggleFocusFlash => {
+                let disabled = !self.niri.visuals_override.focus_flash_disabled;
+                self.niri.visuals_override.focus_flash_disabled = disabled;
+                self.niri.layout.set_focus_flash_disabled(disabled);
+                self.niri.queue_redraw_all();
+            }
             Action::ToggleOverview => {
                 self.niri.layout.toggle_overview();
                 self.niri.queue_redraw_all();
@@ -2817,6 +2823,7 @@ impl State {
                     if mru_output == output {
                         let id = self.niri.window_mru_ui.pointer_motion(pos_within_output);
                         if id.is_some() {
+                            self.niri.focus_change_from_pointer = true;
                             self.confirm_mru();
                         } else {
                             self.niri.cancel_mru();
@@ -2854,6 +2861,9 @@ impl State {
             // We received an event for the regular pointer, so show it now.
             self.niri.pointer_visibility = PointerVisibility::Visible;
             self.niri.tablet_cursor_location = None;
+
+            // Whatever this click focuses, the user is already pointing at it.
+            self.niri.focus_change_from_pointer = true;
 
             let is_overview_open = self.niri.layout.is_overview_open();
 
@@ -3648,6 +3658,9 @@ impl State {
                 tool.tip_down(serial, event.time_msec());
 
                 if let Some(pos) = self.niri.tablet_cursor_location {
+                    // Whatever this tap focuses, the user is already pointing at it.
+                    self.niri.focus_change_from_pointer = true;
+
                     let under = self.niri.contents_under(pos);
 
                     if self.niri.screenshot_ui.is_open() {
@@ -4123,6 +4136,9 @@ impl State {
         let slot = evt.slot();
 
         let serial = SERIAL_COUNTER.next_serial();
+
+        // Whatever this touch focuses, the user is already pointing at it.
+        self.niri.focus_change_from_pointer = true;
 
         let under = self.niri.contents_under(pos);
 

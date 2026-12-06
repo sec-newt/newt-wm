@@ -97,3 +97,118 @@ fn dim_inactive_toggle_survives_config_reload() {
     refresh(&mut f);
     assert_eq!(dim_alpha(&mut f, a), Some(0.5));
 }
+
+fn focus_flash_alpha(f: &mut Fixture, window: MappedId) -> Option<f32> {
+    f.niri()
+        .layout
+        .workspaces()
+        .flat_map(|(_, _, ws)| ws.tiles())
+        .find(|tile| tile.window().id() == window)
+        .unwrap()
+        .focus_flash_alpha()
+}
+
+// Runs the compositor refresh (which updates keyboard focus) without completing animations.
+fn refresh_focus(f: &mut Fixture) {
+    f.niri_state().refresh_and_flush_clients();
+}
+
+// Like set_up(), but with the given config and with all animations (including the focus flashes
+// from mapping the windows) completed.
+fn set_up_flash(config: Config) -> (Fixture, MappedId, MappedId) {
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (1920, 1080));
+
+    let id = f.add_client();
+    let a = map_window(&mut f, id);
+    let b = map_window(&mut f, id);
+
+    f.niri_complete_animations();
+    (f, a, b)
+}
+
+#[test]
+fn keyboard_focus_change_flashes_new_window() {
+    let (mut f, a, b) = set_up_flash(Config::default());
+    assert_eq!(focus_flash_alpha(&mut f, a), None);
+    assert_eq!(focus_flash_alpha(&mut f, b), None);
+
+    f.niri_state().do_action(Action::FocusColumnLeft, false);
+    refresh_focus(&mut f);
+    assert!(focus_flash_alpha(&mut f, a).is_some());
+    assert_eq!(focus_flash_alpha(&mut f, b), None);
+
+    f.niri_complete_animations();
+    assert_eq!(focus_flash_alpha(&mut f, a), None);
+}
+
+#[test]
+fn pointer_focus_change_does_not_flash() {
+    let (mut f, a, _b) = set_up_flash(Config::default());
+
+    f.niri().focus_change_from_pointer = true;
+    let window = f
+        .niri()
+        .layout
+        .windows()
+        .find(|(_, w)| w.id() == a)
+        .unwrap()
+        .1
+        .window
+        .clone();
+    f.niri().layout.activate_window(&window);
+    refresh_focus(&mut f);
+    assert_eq!(focus_flash_alpha(&mut f, a), None);
+    assert!(!f.niri().focus_change_from_pointer);
+}
+
+#[test]
+fn toggle_focus_flash_stops_flashing() {
+    let (mut f, a, _b) = set_up_flash(Config::default());
+
+    f.niri_state().do_action(Action::ToggleFocusFlash, false);
+    f.niri_state().do_action(Action::FocusColumnLeft, false);
+    refresh_focus(&mut f);
+    assert_eq!(focus_flash_alpha(&mut f, a), None);
+}
+
+#[test]
+fn focus_flash_toggle_survives_config_reload() {
+    let (mut f, a, b) = set_up_flash(Config::default());
+
+    f.niri_state().do_action(Action::ToggleFocusFlash, false);
+    let config = Config::parse_mem("layout {\n dim-inactive { strength 0.5; }\n}").unwrap();
+    f.niri_state().reload_config(Ok(config));
+    assert!(f.niri().visuals_override.focus_flash_disabled);
+    f.niri_state().do_action(Action::FocusColumnLeft, false);
+    refresh_focus(&mut f);
+    assert_eq!(focus_flash_alpha(&mut f, a), None);
+
+    f.niri_state().do_action(Action::ToggleFocusFlash, false);
+    f.niri_state().do_action(Action::FocusColumnRight, false);
+    refresh_focus(&mut f);
+    assert!(focus_flash_alpha(&mut f, b).is_some());
+}
+
+#[test]
+fn focus_flash_off_in_config_stops_flashing() {
+    let config = Config::parse_mem("layout {\n focus-flash { off; }\n}").unwrap();
+    let (mut f, a, _b) = set_up_flash(config);
+
+    f.niri_state().do_action(Action::FocusColumnLeft, false);
+    refresh_focus(&mut f);
+    assert_eq!(focus_flash_alpha(&mut f, a), None);
+}
+
+#[test]
+fn no_flash_with_animations_off() {
+    let config = Config::parse_mem("animations {\n off\n}").unwrap();
+    let (mut f, a, _b) = set_up_flash(config);
+    // niri_complete_animations() in the setup turns instant completion back off, so restore what
+    // `animations { off; }` set.
+    f.niri().clock.set_complete_instantly(true);
+
+    f.niri_state().do_action(Action::FocusColumnLeft, false);
+    refresh_focus(&mut f);
+    assert_eq!(focus_flash_alpha(&mut f, a), None);
+}

@@ -82,6 +82,9 @@ impl MoveGrab {
         let layout = &mut data.niri.layout;
         match self.gesture {
             GestureState::Recognizing => {
+                // The user is already pointing at the window that this activates.
+                data.niri.focus_change_from_pointer = true;
+
                 // Activate the window on release. This is most prominent in the overview where
                 // windows are not activated on click. In the overview, we also try to do a nice
                 // synchronized workspace animation.

@@ -399,6 +399,8 @@ pub struct Options {
     pub deactivate_unfocused_windows: bool,
     /// Runtime override that turns dim-inactive off, kept across config reloads.
     pub dim_inactive_disabled: bool,
+    /// Runtime override that turns focus-flash off, kept across config reloads.
+    pub focus_flash_disabled: bool,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -660,6 +662,7 @@ impl Options {
             disable_transactions: config.debug.disable_transactions,
             deactivate_unfocused_windows: config.debug.deactivate_unfocused_windows,
             dim_inactive_disabled: false,
+            focus_flash_disabled: false,
         }
     }
 
@@ -667,6 +670,13 @@ impl Options {
     pub fn effective_dim_inactive(&self) -> niri_config::DimInactive {
         let mut cfg = self.layout.dim_inactive;
         cfg.off |= self.dim_inactive_disabled;
+        cfg
+    }
+
+    /// The focus-flash config with the runtime override applied.
+    pub fn effective_focus_flash(&self) -> niri_config::FocusFlash {
+        let mut cfg = self.layout.focus_flash;
+        cfg.off |= self.focus_flash_disabled;
         cfg
     }
 
@@ -2966,6 +2976,7 @@ impl<W: LayoutElement> Layout<W> {
 
         let mut options = Options::from_config(config);
         options.dim_inactive_disabled = self.options.dim_inactive_disabled;
+        options.focus_flash_disabled = self.options.focus_flash_disabled;
         self.update_options(options);
     }
 
@@ -2977,6 +2988,17 @@ impl<W: LayoutElement> Layout<W> {
 
         let mut options = Options::clone(&self.options);
         options.dim_inactive_disabled = disabled;
+        self.update_options(options);
+    }
+
+    /// Sets the runtime override that turns focus-flash off, and pushes it to all tiles.
+    pub fn set_focus_flash_disabled(&mut self, disabled: bool) {
+        if self.options.focus_flash_disabled == disabled {
+            return;
+        }
+
+        let mut options = Options::clone(&self.options);
+        options.focus_flash_disabled = disabled;
         self.update_options(options);
     }
 
@@ -4668,6 +4690,22 @@ impl<W: LayoutElement> Layout<W> {
 
         for ws in self.workspaces_mut() {
             if ws.start_open_animation(window) {
+                return;
+            }
+        }
+    }
+
+    /// Flashes the tile of `window` to show that it received keyboard focus.
+    pub fn start_focus_flash_for_window(&mut self, window: &W::Id) {
+        if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
+            if move_.tile.window().id() == window {
+                move_.tile.start_focus_flash();
+                return;
+            }
+        }
+
+        for ws in self.workspaces_mut() {
+            if ws.start_focus_flash(window) {
                 return;
             }
         }
