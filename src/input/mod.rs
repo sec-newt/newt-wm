@@ -654,6 +654,9 @@ impl State {
             return;
         }
 
+        // Whatever this action focuses comes from a bind or IPC, not from where the pointer is.
+        self.niri.focus_change_from_pointer = false;
+
         if let Some(touch) = self.niri.seat.get_touch() {
             touch.cancel(self);
         }

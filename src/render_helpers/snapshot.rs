@@ -23,6 +23,11 @@ pub struct RenderSnapshot<C, B> {
     /// can be used instead.
     pub contents_with_blocked_out_bg: Option<Vec<C>>,
 
+    /// Contents without display aids (dim and focus-flash overlays), for captures.
+    ///
+    /// If `None` then `contents` had no display aids, and can be used for captures as is.
+    pub contents_without_display_aids: Option<Vec<C>>,
+
     /// Blocked-out contents.
     ///
     /// Relative to the geometry.

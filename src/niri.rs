@@ -4455,8 +4455,12 @@ impl Niri {
 
         // Next, the screen transition texture.
         {
+            // The stored Output texture was rendered with display aids, so a capture without them
+            // (the screenshot UI) shows the live frame underneath instead.
             if let Some(transition) = &state.screen_transition {
-                push(transition.render(ctx.target).into());
+                if ctx.target != RenderTarget::Output || ctx.display_aids {
+                    push(transition.render(ctx.target).into());
+                }
             }
         }
 

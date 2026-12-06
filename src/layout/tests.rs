@@ -117,6 +117,7 @@ impl TestWindow {
                     self.0.animation_snapshot.replace(Some(RenderSnapshot {
                         contents: Vec::new(),
                         contents_with_blocked_out_bg: None,
+                        contents_without_display_aids: None,
                         blocked_out_contents: Vec::new(),
                         block_out_from: None,
                         size: self.0.bbox.get().size.to_f64(),

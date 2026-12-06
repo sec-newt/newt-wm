@@ -187,6 +187,18 @@ fn pointer_focus_change_does_not_flash() {
 }
 
 #[test]
+fn keyboard_action_after_pointer_focus_still_flashes() {
+    let (mut f, a, _b) = set_up_flash(Config::default());
+
+    // A pointer focus change and a keyboard focus action land before the same refresh.
+    f.niri().focus_change_from_pointer = true;
+    f.niri_state().do_action(Action::FocusColumnLeft, false);
+    refresh_focus(&mut f);
+    assert_eq!(keyboard_focus(&mut f), Some(wl_surface(&mut f, a)));
+    assert!(focus_flash_alpha(&mut f, a).is_some());
+}
+
+#[test]
 fn toggle_focus_flash_stops_flashing() {
     let (mut f, a, _b) = set_up_flash(Config::default());
 

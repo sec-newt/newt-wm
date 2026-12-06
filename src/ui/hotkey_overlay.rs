@@ -262,6 +262,21 @@ fn collect_actions(config: &Config) -> Vec<&Action> {
         &Action::ZoomOut,
     ]);
 
+    // The rest of the display aids are shown when bound, so the default overlay stays the same.
+    for action in [
+        &Action::ZoomReset,
+        &Action::ToggleInvert,
+        &Action::ToggleScreenDim,
+        &Action::ScreenDimOn,
+        &Action::ScreenDimOff,
+        &Action::ToggleDimInactive,
+        &Action::ToggleFocusFlash,
+    ] {
+        if binds.iter().any(|bind| bind.action == *action) {
+            actions.push(action);
+        }
+    }
+
     // Screenshot is not as important, can omit if not bound.
     if let Some(bind) = binds
         .iter()
@@ -485,9 +500,9 @@ fn action_name(action: &Action) -> String {
         Action::ZoomOut => String::from("Zoom Out"),
         Action::ZoomReset => String::from("Reset Zoom"),
         Action::ToggleInvert => String::from("Toggle Screen Invert"),
-        Action::ToggleScreenDim | Action::ScreenDimOn | Action::ScreenDimOff => {
-            String::from("Toggle Screen Dim")
-        }
+        Action::ToggleScreenDim => String::from("Toggle Screen Dim"),
+        Action::ScreenDimOn => String::from("Turn Screen Dim On"),
+        Action::ScreenDimOff => String::from("Turn Screen Dim Off"),
         Action::ToggleDimInactive => String::from("Toggle Dimming Unfocused Windows"),
         Action::ToggleFocusFlash => String::from("Toggle Focus Flash"),
         Action::Screenshot(_, _) => String::from("Take a Screenshot"),
@@ -633,6 +648,35 @@ mod tests {
         } else {
             String::from("None")
         }
+    }
+
+    #[test]
+    fn bound_display_aids_are_listed() {
+        let config = Config::parse_mem(
+            r#"
+            binds {
+                Mod+Alt+I { toggle-invert; }
+                Mod+Alt+D { toggle-dim-inactive; }
+            }
+            "#,
+        )
+        .unwrap();
+        let actions = collect_actions(&config);
+        assert!(actions.contains(&&Action::ToggleInvert));
+        assert!(actions.contains(&&Action::ToggleDimInactive));
+        assert!(!actions.contains(&&Action::ToggleFocusFlash));
+        assert_snapshot!(check(
+            "binds {\n    Mod+Alt+I { toggle-invert; }\n}",
+            Action::ToggleInvert
+        ), @" Super + Alt + I : Toggle Screen Invert");
+    }
+
+    #[test]
+    fn unbound_display_aids_are_not_listed() {
+        let config = Config::default();
+        let actions = collect_actions(&config);
+        assert!(!actions.contains(&&Action::ToggleInvert));
+        assert!(!actions.contains(&&Action::ZoomReset));
     }
 
     #[test]

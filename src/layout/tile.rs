@@ -1574,6 +1574,26 @@ impl<W: LayoutElement> Tile<W> {
             &mut |elem| contents.push(elem),
         );
 
+        // Captures must not show the dim or focus-flash overlays, so keep a copy without them
+        // when the snapshot above has any.
+        let mut contents_without_display_aids = None;
+        if self.dim_alpha.is_some() || self.focus_flash_alpha().is_some() {
+            let mut contents = Vec::new();
+            self.render(
+                RenderCtx {
+                    target: RenderTarget::Output,
+                    renderer,
+                    xray: xray.as_deref(),
+                    display_aids: false,
+                },
+                Point::from((0., 0.)),
+                xray_pos,
+                false,
+                &mut |elem| contents.push(elem),
+            );
+            contents_without_display_aids = Some(contents);
+        }
+
         let mut contents_with_blocked_out_bg = None;
 
         // Do a bit of pointer surgery on Xray.
@@ -1618,7 +1638,8 @@ impl<W: LayoutElement> Tile<W> {
                         target: RenderTarget::Output,
                         renderer,
                         xray: Some(xray),
-                        display_aids: true,
+                        // Only used for captures, which never show display aids.
+                        display_aids: false,
                     },
                     Point::from((0., 0.)),
                     xray_pos,
@@ -1661,6 +1682,7 @@ impl<W: LayoutElement> Tile<W> {
         RenderSnapshot {
             contents,
             contents_with_blocked_out_bg,
+            contents_without_display_aids,
             blocked_out_contents,
             block_out_from: self.window.rules().block_out_from,
             size: self.animated_tile_size(),

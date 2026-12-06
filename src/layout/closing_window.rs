@@ -14,6 +14,7 @@ use smithay::backend::renderer::Texture;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size, Transform};
 use smithay::wayland::compositor::{Blocker, BlockerState};
 
+use super::tile::overlays_visible;
 use crate::animation::Animation;
 use crate::niri_render_elements;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
@@ -35,6 +36,11 @@ pub struct ClosingWindow {
     /// can be used instead.
     buffer_with_blocked_out_bg: Option<TextureBuffer<GlesTexture>>,
 
+    /// Contents without display aids, for captures.
+    ///
+    /// If `None` then `buffer` has no display aids and can be used for captures too.
+    buffer_without_display_aids: Option<TextureBuffer<GlesTexture>>,
+
     /// Blocked-out contents of the window.
     blocked_out_buffer: TextureBuffer<GlesTexture>,
 
@@ -52,6 +58,9 @@ pub struct ClosingWindow {
 
     /// How much the texture with blocked-out bg should be offset.
     buffer_with_blocked_out_bg_offset: Point<f64, Logical>,
+
+    /// How much the texture without display aids should be offset.
+    buffer_without_display_aids_offset: Point<f64, Logical>,
 
     /// How much the blocked-out texture should be offset.
     blocked_out_buffer_offset: Point<f64, Logical>,
@@ -138,6 +147,14 @@ impl ClosingWindow {
             } else {
                 (None, Point::default())
             };
+        let (buffer_without_display_aids, buffer_without_display_aids_offset) =
+            if let Some(contents) = snapshot.contents_without_display_aids {
+                let (buffer, offset) = render_to_texture(contents)
+                    .context("error rendering contents without display aids")?;
+                (Some(buffer), offset)
+            } else {
+                (None, Point::default())
+            };
         let (blocked_out_buffer, blocked_out_buffer_offset) =
             render_to_texture(snapshot.blocked_out_contents)
                 .context("error rendering blocked-out contents")?;
@@ -145,12 +162,14 @@ impl ClosingWindow {
         Ok(Self {
             buffer,
             buffer_with_blocked_out_bg,
+            buffer_without_display_aids,
             blocked_out_buffer,
             block_out_from: snapshot.block_out_from,
             geo_size,
             pos,
             buffer_offset,
             buffer_with_blocked_out_bg_offset,
+            buffer_without_display_aids_offset,
             blocked_out_buffer_offset,
             anim_state: AnimationState::new(blocker, anim),
             random_seed: fastrand::f32(),
@@ -189,6 +208,12 @@ impl ClosingWindow {
                 self.buffer_with_blocked_out_bg.as_ref().unwrap(),
                 self.buffer_with_blocked_out_bg_offset,
             )
+        } else if let Some(buffer) = self
+            .buffer_without_display_aids
+            .as_ref()
+            .filter(|_| !overlays_visible(&ctx))
+        {
+            (buffer, self.buffer_without_display_aids_offset)
         } else {
             (&self.buffer, self.buffer_offset)
         };
