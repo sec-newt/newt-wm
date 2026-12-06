@@ -121,6 +121,18 @@ layout {
     //   together with the previously focused column.
     center-focused-column "never"
 
+    // Inactive windows are dimmed by default; uncomment to turn that off or tune it.
+    // dim-inactive {
+    //     off
+    //     strength 0.3
+    // }
+
+    // The window that receives keyboard focus flashes briefly by default.
+    // focus-flash {
+    //     off
+    //     color "#00f0ff59"
+    // }
+
     // You can customize the widths that "switch-preset-column-width" (Mod+R) toggles between.
     preset-column-widths {
         // Proportion sets the width as a fraction of the output width, taking gaps into account.
@@ -312,6 +324,17 @@ animations {
 
     // The maximum zoom level.
     // max 10.0
+}
+
+// Whole-screen invert and dim, shown on the display only (screenshots are unaffected).
+// Bind toggle-invert, toggle-screen-dim, screen-dim-on or screen-dim-off to use them at runtime.
+// See docs/wiki/Configuration:-Screen-Filter.md in the newt-wm repository for details.
+/-screen-filter {
+    // Start with the screen inverted.
+    // invert
+
+    // Brightness of the screen while dimmed, from 0 to 1.
+    // dim-brightness 0.35
 }
 
 // Window rules let you adjust behavior for individual windows.
@@ -619,6 +642,12 @@ binds {
     // since it will switch twice upon pressing the hotkey (once by xkb, once by niri).
     // Mod+Space       { switch-layout "next"; }
     // Mod+Shift+Space { switch-layout "prev"; }
+
+    // Screen filter and visual effects (see the wiki for details).
+    // Mod+I { toggle-invert; }
+    // Mod+Shift+I { toggle-screen-dim; }
+    // Mod+Shift+D { toggle-dim-inactive; }
+    // Mod+Shift+F { toggle-focus-flash; }
 
     Print { screenshot; }
     Ctrl+Print { screenshot-screen; }

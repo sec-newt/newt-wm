@@ -108,3 +108,9 @@ fn wiki_docs_parses() {
         );
     }
 }
+
+#[test]
+fn black_ice_example_parses() {
+    let code = include_str!("../../docs/newt/black-ice.kdl");
+    niri_config::Config::parse_mem(code).unwrap();
+}

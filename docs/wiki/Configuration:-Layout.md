@@ -561,3 +561,51 @@ layout {
 ```
 
 You can also set the color per-output [in the output config](./Configuration:-Outputs.md#layout-config-overrides).
+
+### `dim-inactive`
+
+Dims every window that is not focused, so that the focused window stands out.
+It is on by default.
+
+The dim is an overlay drawn on the display only.
+Screenshots and screencasts are unaffected, and layer-shell surfaces such as bars are never dimmed.
+
+- `off`: turn the effect off. Default: not set, so the effect is on.
+- `strength`: how dark the overlay is, from 0 (no dimming) to 1 (black). Default: `0.3`.
+
+```kdl
+layout {
+    dim-inactive {
+        // off
+        strength 0.3
+    }
+}
+```
+
+Use the `toggle-dim-inactive` action to turn the effect on and off at runtime.
+The runtime toggle survives config reloads.
+
+### `focus-flash`
+
+Briefly flashes the window that receives keyboard focus.
+It is on by default.
+
+The flash fires on keyboard focus changes, IPC focus actions, Alt+Tab, selecting a window in the overview, and when a new window takes focus.
+It does not fire for focus-follows-mouse or for clicks.
+It is an overlay drawn on the display only, so screenshots and screencasts are unaffected.
+The fade-out is controlled by the `focus-flash` [animation](./Configuration:-Animations.md#focus-flash), and there is no flash with `animations { off; }`.
+
+- `off`: turn the effect off. Default: not set, so the effect is on.
+- `color`: the flash color at its peak; its alpha is the peak opacity. Default: `#00f0ff59`.
+
+```kdl
+layout {
+    focus-flash {
+        // off
+        color "#00f0ff59"
+    }
+}
+```
+
+Use the `toggle-focus-flash` action to turn the effect on and off at runtime.
+The runtime toggle survives config reloads.

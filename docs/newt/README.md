@@ -87,3 +87,14 @@ Real hardware (TTY session, two monitors):
 - [ ] Fractional scale (e.g. 1.5) stays sharp at the focal point and has no seams.
 - [ ] Fractional scale 1.25x/1.5x: point under cursor and magnified pointer stay steady. Content steps by about (zoom-1) px per physical pixel of cursor motion because the pointer is drawn on whole pixels; this is expected at every scale, not a defect.
 - [ ] Rotated output: zoom centres on the cursor.
+
+Visuals (nested window, then real hardware):
+
+- [ ] `toggle-invert` inverts every monitor; a screenshot taken while inverted is not inverted.
+- [ ] Invert + zoom 3x together look right, with no un-inverted strip at the edges.
+- [ ] `screen-dim-on` / `screen-dim-off` work from a terminal (for the idle script).
+- [ ] With dim-inactive on, only the focused window is bright; the bar is never dimmed.
+- [ ] Super+Left/Right flashes the newly focused window; moving the mouse across windows does not.
+- [ ] With `animations { off; }` there is no flash.
+- [ ] `toggle-dim-inactive` and `toggle-focus-flash` turn each effect off and back on.
+- [ ] A video on the other monitor keeps playing while dimmed (dimming is an overlay, not a pause).
