@@ -29,8 +29,8 @@ Dimming is an overlay and does not pause anything: a video keeps playing while t
 
 ```kdl
 binds {
-    Mod+I { toggle-invert; }
-    Mod+Shift+I { toggle-screen-dim; }
+    Mod+Alt+I { toggle-invert; }
+    Mod+Alt+Shift+I { toggle-screen-dim; }
 }
 ```
 

@@ -597,6 +597,7 @@ impl Niri {
                     renderer,
                     target: RenderTarget::Screencast,
                     xray: None,
+                    display_aids: false,
                 };
                 self.render(ctx, output, false, &mut |elem| elements.push(elem.into()));
 

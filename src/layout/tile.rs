@@ -71,6 +71,11 @@ pub struct Tile<W: LayoutElement> {
     /// The focus flash animation, from 1 to 0.
     focus_flash: Option<Animation>,
 
+    /// Rounded-corner versions of the dim and flash overlays, kept across frames so that an
+    /// unchanged overlay doesn't damage the window on every repaint.
+    dim_overlay_rounded: BorderRenderElement,
+    flash_overlay_rounded: BorderRenderElement,
+
     /// Whether the tile should float upon unfullscreening.
     pub(super) restore_to_floating: bool,
 
@@ -211,6 +216,8 @@ impl<W: LayoutElement> Tile<W> {
             dim_alpha: None,
             flash_overlay: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
             focus_flash: None,
+            dim_overlay_rounded: BorderRenderElement::empty(),
+            flash_overlay_rounded: BorderRenderElement::empty(),
             restore_to_floating: false,
             floating_window_size: None,
             floating_pos: None,
@@ -280,6 +287,8 @@ impl<W: LayoutElement> Tile<W> {
         self.border.update_shaders();
         self.focus_ring.update_shaders();
         self.shadow.update_shaders();
+        self.dim_overlay_rounded.damage_all();
+        self.flash_overlay_rounded.damage_all();
     }
 
     pub fn update_window(&mut self) {
@@ -577,6 +586,32 @@ impl<W: LayoutElement> Tile<W> {
         };
         self.flash_overlay
             .update(self.animated_window_size(), flash_color);
+
+        // Must match the radius and size that render_inner() uses for the window.
+        let size = self.animated_window_size();
+        let radius = self
+            .window
+            .geometry_corner_radius()
+            .scaled_by(1. - expanded_progress as f32)
+            .fit_to(size.w as f32, size.h as f32);
+        let scale = self.scale as f32;
+        let flash_alpha = self.focus_flash_alpha();
+        update_rounded_overlay(
+            &mut self.dim_overlay_rounded,
+            &self.dim_overlay,
+            self.dim_alpha,
+            size,
+            radius,
+            scale,
+        );
+        update_rounded_overlay(
+            &mut self.flash_overlay_rounded,
+            &self.flash_overlay,
+            flash_alpha,
+            size,
+            radius,
+            scale,
+        );
     }
 
     /// Alpha of the dim-inactive overlay as of the last `update_render_elements()`.
@@ -1162,12 +1197,16 @@ impl<W: LayoutElement> Tile<W> {
         // and alpha animations this is rendered into an offscreen that gets the tile's alpha, so
         // the overlays fade together with the window.
         let has_border_shader = BorderRenderElement::has_shader(ctx.renderer);
-        if overlays_visible(ctx.target) {
+        if overlays_visible(&ctx) {
             let overlays = [
-                (&self.flash_overlay, self.focus_flash_alpha()),
-                (&self.dim_overlay, self.dim_alpha),
+                (
+                    &self.flash_overlay,
+                    &self.flash_overlay_rounded,
+                    self.focus_flash_alpha(),
+                ),
+                (&self.dim_overlay, &self.dim_overlay_rounded, self.dim_alpha),
             ];
-            for (buffer, alpha) in overlays {
+            for (buffer, rounded, alpha) in overlays {
                 let Some(alpha) = alpha else {
                     continue;
                 };
@@ -1175,22 +1214,9 @@ impl<W: LayoutElement> Tile<W> {
                 let size = area.size;
                 let radius = radius.fit_to(size.w as f32, size.h as f32);
                 if radius != CornerRadius::default() && has_border_shader {
-                    // Match the rounded corners so they aren't covered.
-                    let color = Color::from_color32f(buffer.color());
-                    let elem = BorderRenderElement::new(
-                        size,
-                        Rectangle::from_size(size),
-                        GradientInterpolation::default(),
-                        color,
-                        color,
-                        0.,
-                        Rectangle::from_size(size),
-                        0.,
-                        radius,
-                        scale.x as f32,
-                        alpha,
-                    )
-                    .with_location(area.loc);
+                    // Match the rounded corners so they aren't covered. The element is kept up to
+                    // date in update_render_elements().
+                    let elem = rounded.clone().with_location(area.loc);
                     push(elem.into());
                 } else {
                     let elem = SolidColorRenderElement::from_buffer(
@@ -1540,6 +1566,7 @@ impl<W: LayoutElement> Tile<W> {
                 target: RenderTarget::Output,
                 renderer,
                 xray: xray.as_deref(),
+                display_aids: true,
             },
             Point::from((0., 0.)),
             xray_pos,
@@ -1591,6 +1618,7 @@ impl<W: LayoutElement> Tile<W> {
                         target: RenderTarget::Output,
                         renderer,
                         xray: Some(xray),
+                        display_aids: true,
                     },
                     Point::from((0., 0.)),
                     xray_pos,
@@ -1611,6 +1639,7 @@ impl<W: LayoutElement> Tile<W> {
                 target: RenderTarget::Screencast,
                 renderer,
                 xray: xray.as_deref(),
+                display_aids: false,
             },
             Point::from((0., 0.)),
             xray_pos,
@@ -1676,11 +1705,42 @@ impl<W: LayoutElement> Tile<W> {
     }
 }
 
-/// Whether the window overlays (dim-inactive and focus flash) are drawn for this render target.
+/// Whether the window overlays (dim-inactive and focus flash) are drawn in this render.
 ///
-/// They're aids for the person at the display, so screencasts and screenshots leave them out.
-pub fn overlays_visible(target: RenderTarget) -> bool {
-    target == RenderTarget::Output
+/// They're aids for the person at the display, so screencasts and screenshots (including the
+/// screenshot UI, which renders for `Output`) leave them out.
+pub fn overlays_visible<R>(ctx: &RenderCtx<R>) -> bool {
+    ctx.target == RenderTarget::Output && ctx.display_aids
+}
+
+/// Updates the rounded-corner version of a window overlay; a no-op when nothing changed.
+fn update_rounded_overlay(
+    elem: &mut BorderRenderElement,
+    buffer: &SolidColorBuffer,
+    alpha: Option<f32>,
+    size: Size<f64, Logical>,
+    radius: CornerRadius,
+    scale: f32,
+) {
+    // Not drawn when there's no alpha; leave it alone so it doesn't get damaged needlessly.
+    let Some(alpha) = alpha else {
+        return;
+    };
+
+    let color = Color::from_color32f(buffer.color());
+    elem.update(
+        size,
+        Rectangle::from_size(size),
+        GradientInterpolation::default(),
+        color,
+        color,
+        0.,
+        Rectangle::from_size(size),
+        0.,
+        radius,
+        scale,
+        alpha,
+    );
 }
 
 /// Alpha of the black overlay that dims a window, or `None` when it shouldn't be dimmed.
@@ -1696,11 +1756,24 @@ pub fn dim_overlay_alpha(is_active: bool, cfg: &DimInactive) -> Option<f32> {
 mod tests {
     use super::*;
 
+    fn ctx(renderer: &mut (), target: RenderTarget, display_aids: bool) -> RenderCtx<'_, ()> {
+        RenderCtx {
+            renderer,
+            target,
+            xray: None,
+            display_aids,
+        }
+    }
+
     #[test]
     fn overlays_only_on_display() {
-        assert!(overlays_visible(RenderTarget::Output));
-        assert!(!overlays_visible(RenderTarget::Screencast));
-        assert!(!overlays_visible(RenderTarget::ScreenCapture));
+        use RenderTarget::{Output, ScreenCapture, Screencast};
+
+        let r = &mut ();
+        assert!(overlays_visible(&ctx(r, Output, true)));
+        assert!(!overlays_visible(&ctx(r, Output, false)));
+        assert!(!overlays_visible(&ctx(r, Screencast, true)));
+        assert!(!overlays_visible(&ctx(r, ScreenCapture, true)));
     }
 
     #[test]

@@ -548,6 +548,7 @@ impl Mapped {
                 renderer,
                 target: RenderTarget::Screencast,
                 xray: None,
+                display_aids: false,
             },
             location,
             scale,

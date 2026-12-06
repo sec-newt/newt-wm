@@ -2100,6 +2100,7 @@ impl State {
                     target: RenderTarget::Output,
                     renderer,
                     xray: None,
+                    display_aids: true,
                 };
 
                 self.niri.fill_xray_elements(ctx.r(), output);
@@ -5521,6 +5522,7 @@ impl Niri {
                         renderer,
                         target: RenderTarget::ScreenCapture,
                         xray: None,
+                        display_aids: false,
                     };
                     let offset = screencopy.region_loc().upscale(-1);
                     let mut elements = Vec::new();
@@ -5599,6 +5601,7 @@ impl Niri {
             renderer,
             target: RenderTarget::ScreenCapture,
             xray: None,
+            display_aids: false,
         };
         let offset = screencopy.region_loc().upscale(-1);
         let mut elements = Vec::new();
@@ -5720,11 +5723,7 @@ impl Niri {
                 RenderTarget::ScreenCapture,
             ];
             let screenshot = targets.map(|target| {
-                let ctx = RenderCtx {
-                    renderer,
-                    target,
-                    xray: None,
-                };
+                let ctx = screenshot_ui_capture_ctx(renderer, target);
                 let elements = self.render_to_vec(ctx, &output, false);
                 let elements = elements.iter().rev();
 
@@ -5806,6 +5805,7 @@ impl Niri {
             renderer,
             target: RenderTarget::ScreenCapture,
             xray: None,
+            display_aids: false,
         };
         let elements = self.render_to_vec(ctx, output, include_pointer);
         let elements = elements.iter().rev();
@@ -5861,6 +5861,7 @@ impl Niri {
             renderer,
             target: RenderTarget::ScreenCapture,
             xray: None,
+            display_aids: false,
         };
         mapped.render(
             ctx,
@@ -6027,6 +6028,7 @@ impl Niri {
             renderer,
             target: RenderTarget::ScreenCapture,
             xray: None,
+            display_aids: false,
         };
         let elements = self.render_to_vec(ctx, &output, include_pointer);
         let elements = elements.iter().rev();
@@ -6507,6 +6509,7 @@ impl Niri {
                         renderer,
                         target,
                         xray: None,
+                        display_aids: true,
                     };
                     let elements = self.render_to_vec(ctx, &output, false);
                     let elements = elements.iter().rev();
@@ -6782,5 +6785,17 @@ niri_render_elements! {
         Magnified = RescaleRenderElement<OffscreenRenderElement>,
         // The post-processed output at zoom 1 (screen filter only), drawn 1:1.
         Postprocessed = OffscreenRenderElement,
+    }
+}
+
+/// The render context for the screenshot UI's captures.
+///
+/// The screenshot UI saves the `Output` capture as is, so display-only aids are left out.
+pub fn screenshot_ui_capture_ctx<R>(renderer: &mut R, target: RenderTarget) -> RenderCtx<'_, R> {
+    RenderCtx {
+        renderer,
+        target,
+        xray: None,
+        display_aids: false,
     }
 }

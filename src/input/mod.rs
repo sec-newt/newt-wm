@@ -2268,15 +2268,15 @@ impl State {
                 self.niri.queue_redraw_all();
             }
             Action::ToggleDimInactive => {
-                let disabled = !self.niri.visuals_override.dim_inactive_disabled;
-                self.niri.visuals_override.dim_inactive_disabled = disabled;
-                self.niri.layout.set_dim_inactive_disabled(disabled);
+                let toggled = !self.niri.visuals_override.dim_inactive_toggled;
+                self.niri.visuals_override.dim_inactive_toggled = toggled;
+                self.niri.layout.set_dim_inactive_toggled(toggled);
                 self.niri.queue_redraw_all();
             }
             Action::ToggleFocusFlash => {
-                let disabled = !self.niri.visuals_override.focus_flash_disabled;
-                self.niri.visuals_override.focus_flash_disabled = disabled;
-                self.niri.layout.set_focus_flash_disabled(disabled);
+                let toggled = !self.niri.visuals_override.focus_flash_toggled;
+                self.niri.visuals_override.focus_flash_toggled = toggled;
+                self.niri.layout.set_focus_flash_toggled(toggled);
                 self.niri.queue_redraw_all();
             }
             Action::ToggleOverview => {

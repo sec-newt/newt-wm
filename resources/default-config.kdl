@@ -644,10 +644,10 @@ binds {
     // Mod+Shift+Space { switch-layout "prev"; }
 
     // Screen filter and visual effects (see the wiki for details).
-    // Mod+I { toggle-invert; }
-    // Mod+Shift+I { toggle-screen-dim; }
-    // Mod+Shift+D { toggle-dim-inactive; }
-    // Mod+Shift+F { toggle-focus-flash; }
+    // Mod+Alt+I { toggle-invert; }
+    // Mod+Alt+Shift+I { toggle-screen-dim; }
+    // Mod+Alt+D { toggle-dim-inactive; }
+    // Mod+Alt+F { toggle-focus-flash; }
 
     Print { screenshot; }
     Ctrl+Print { screenshot-screen; }

@@ -98,3 +98,4 @@ Visuals (nested window, then real hardware):
 - [ ] With `animations { off; }` there is no flash.
 - [ ] `toggle-dim-inactive` and `toggle-focus-flash` turn each effect off and back on.
 - [ ] A video on the other monitor keeps playing while dimmed (dimming is an overlay, not a pause).
+- [ ] With invert on, dim-inactive and focus flash still look right (known: they are composited before invert, so dimming lightens and the cyan flash appears orange).

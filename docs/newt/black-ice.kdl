@@ -39,5 +39,5 @@ window-rule {
 prefer-no-csd
 
 // binds {
-//     Mod+I { toggle-invert; }
+//     Mod+Alt+I { toggle-invert; }
 // }

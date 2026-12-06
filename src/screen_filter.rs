@@ -42,10 +42,10 @@ impl ScreenFilterState {
 /// Runtime overrides of the visual aids, toggled by actions and kept across config reloads.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct VisualsOverride {
-    /// Turns dim-inactive off regardless of the config.
-    pub dim_inactive_disabled: bool,
-    /// Turns focus-flash off regardless of the config.
-    pub focus_flash_disabled: bool,
+    /// Flips dim-inactive from its config state.
+    pub dim_inactive_toggled: bool,
+    /// Flips focus-flash from its config state.
+    pub focus_flash_toggled: bool,
 }
 
 /// Whether an output render goes through the post-processing offscreen (zoom and/or filter).

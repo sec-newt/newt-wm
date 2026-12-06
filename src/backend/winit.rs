@@ -229,6 +229,7 @@ impl Winit {
             renderer: self.backend.renderer(),
             target: RenderTarget::Output,
             xray: None,
+            display_aids: true,
         };
         let mut elements = niri.render_for_display_to_vec(ctx, output, true);
 

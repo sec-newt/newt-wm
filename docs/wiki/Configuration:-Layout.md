@@ -571,6 +571,7 @@ The dim is an overlay drawn on the display only.
 Screenshots and screencasts are unaffected, and layer-shell surfaces such as bars are never dimmed.
 
 - `off`: turn the effect off. Default: not set, so the effect is on.
+- `on`: turn the effect back on, overriding an `off` from an earlier part of the config (for example, a per-output layout override).
 - `strength`: how dark the overlay is, from 0 (no dimming) to 1 (black). Default: `0.3`.
 
 ```kdl
@@ -582,8 +583,8 @@ layout {
 }
 ```
 
-Use the `toggle-dim-inactive` action to turn the effect on and off at runtime.
-The runtime toggle survives config reloads.
+Use the `toggle-dim-inactive` action to flip the effect at runtime: it turns the effect off when it is on, and on when it is off, including when the config has `off`.
+The runtime toggle survives config reloads, so after a reload the effect stays flipped from what the new config says.
 
 ### `focus-flash`
 
@@ -596,6 +597,7 @@ It is an overlay drawn on the display only, so screenshots and screencasts are u
 The fade-out is controlled by the `focus-flash` [animation](./Configuration:-Animations.md#focus-flash), and there is no flash with `animations { off; }`.
 
 - `off`: turn the effect off. Default: not set, so the effect is on.
+- `on`: turn the effect back on, overriding an `off` from an earlier part of the config (for example, a per-output layout override).
 - `color`: the flash color at its peak; its alpha is the peak opacity. Default: `#00f0ff59`.
 
 ```kdl
@@ -607,5 +609,5 @@ layout {
 }
 ```
 
-Use the `toggle-focus-flash` action to turn the effect on and off at runtime.
-The runtime toggle survives config reloads.
+Use the `toggle-focus-flash` action to flip the effect at runtime: it turns the effect off when it is on, and on when it is off, including when the config has `off`.
+The runtime toggle survives config reloads, so after a reload the effect stays flipped from what the new config says.

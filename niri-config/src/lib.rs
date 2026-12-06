@@ -828,6 +828,40 @@ mod tests {
     }
 
     #[test]
+    fn default_config_visuals_binds_parse_when_uncommented() {
+        let lines = [
+            ("Mod+Alt+I { toggle-invert; }", Action::ToggleInvert),
+            (
+                "Mod+Alt+Shift+I { toggle-screen-dim; }",
+                Action::ToggleScreenDim,
+            ),
+            (
+                "Mod+Alt+D { toggle-dim-inactive; }",
+                Action::ToggleDimInactive,
+            ),
+            (
+                "Mod+Alt+F { toggle-focus-flash; }",
+                Action::ToggleFocusFlash,
+            ),
+        ];
+
+        let mut text = include_str!("../../resources/default-config.kdl").to_owned();
+        for (line, _) in &lines {
+            let commented = format!("// {line}");
+            assert_eq!(text.matches(&commented).count(), 1, "{commented}");
+            text = text.replace(&commented, line);
+        }
+
+        // Duplicate keys in one binds block fail to parse.
+        let config = Config::parse_mem(&text).unwrap();
+        for (line, action) in lines {
+            let key: Key = line.split_whitespace().next().unwrap().parse().unwrap();
+            let bind = config.binds.0.iter().find(|bind| bind.key == key).unwrap();
+            assert_eq!(bind.action, action, "{line}");
+        }
+    }
+
+    #[test]
     fn default_repeat_params() {
         let config = Config::parse_mem("").unwrap();
         assert_eq!(config.input.keyboard.repeat_delay, 600);
