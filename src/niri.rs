@@ -2028,6 +2028,10 @@ impl State {
             return;
         }
 
+        // The screenshot UI takes over the keyboard and Escape cancels it, so leave any mode
+        // first; otherwise there is no key that exits a sticky mode while the UI is open.
+        self.exit_mode();
+
         let default_output = self
             .niri
             .output_under_cursor()

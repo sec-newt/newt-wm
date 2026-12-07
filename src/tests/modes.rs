@@ -444,3 +444,22 @@ fn entering_and_leaving_a_mode_bumps_the_epoch() {
     f.niri_state().do_action(Action::ExitMode, false);
     assert_eq!(f.niri().mode_epoch, left);
 }
+
+#[test]
+fn mode_wheel_bind_wins_over_overview_scrolling() {
+    let mut f = set_up_mode_only_wheel();
+    f.niri_state().do_action(Action::ToggleOverview, false);
+    f.niri_complete_animations();
+    assert!(f.niri().layout.is_overview_open());
+    enter(&mut f, "scroll");
+    f.wheel_up();
+    assert_eq!(zoom(&mut f), 2.0);
+}
+
+#[test]
+fn opening_screenshot_ui_exits_mode() {
+    let mut f = set_up_mode_only_wheel();
+    enter(&mut f, "scroll");
+    f.niri_state().open_screenshot_ui(false, None);
+    assert_eq!(mode(&mut f), None);
+}

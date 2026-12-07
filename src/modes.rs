@@ -1,5 +1,6 @@
 //! Keybinding modes: named sets of binds toggled with `enter-mode` / `exit-mode`.
 
+use niri_config::binds::{Modifiers, Trigger};
 use smithay::input::keyboard::Keysym;
 use tracing::warn;
 
@@ -67,6 +68,21 @@ impl State {
         self.niri.mode_epoch = self.niri.mode_epoch.wrapping_add(1);
         self.update_mods_with_binds();
         self.apply_mode_visuals();
+    }
+
+    /// Whether the active mode itself binds any of these triggers with exactly these modifiers.
+    ///
+    /// Used to let a mode's own scroll binds win over the overview's built-in scrolling.
+    pub fn mode_binds_any(&self, triggers: &[Trigger], modifiers: Modifiers) -> bool {
+        let Some(active) = &self.niri.active_mode else {
+            return false;
+        };
+        let config = self.niri.config.borrow();
+        config.find_mode(&active.name).is_some_and(|mode| {
+            mode.binds
+                .iter()
+                .any(|b| b.key.modifiers == modifiers && triggers.contains(&b.key.trigger))
+        })
     }
 
     /// Turns the active mode off. Does nothing if no mode is on.

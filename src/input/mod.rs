@@ -3319,61 +3319,71 @@ impl State {
             let should_handle = should_handle_in_overview
                 || is_mru_open
                 || self.niri.mods_with_wheel_binds.contains(&modifiers);
+            // The active mode's own wheel binds win over the overview's built-in scrolling.
+            let overview_h = should_handle_in_overview
+                && !self.mode_binds_any(
+                    &[Trigger::WheelScrollLeft, Trigger::WheelScrollRight],
+                    modifiers,
+                );
+            let overview_v = should_handle_in_overview
+                && !self.mode_binds_any(
+                    &[Trigger::WheelScrollUp, Trigger::WheelScrollDown],
+                    modifiers,
+                );
             if should_handle {
                 let horizontal = horizontal_amount_v120.unwrap_or(0.);
                 let ticks = self.niri.horizontal_wheel_tracker.accumulate(horizontal);
                 if ticks != 0 {
-                    let (bind_left, bind_right) =
-                        if should_handle_in_overview && modifiers.is_empty() {
-                            let bind_left = Some(Bind {
-                                key: Key {
-                                    trigger: Trigger::WheelScrollLeft,
-                                    modifiers: Modifiers::empty(),
-                                },
-                                action: Action::FocusColumnLeftUnderMouse,
-                                repeat: true,
-                                cooldown: None,
-                                allow_when_locked: false,
-                                allow_inhibiting: false,
-                                exit_mode: false,
-                                hotkey_overlay_title: None,
-                            });
-                            let bind_right = Some(Bind {
-                                key: Key {
-                                    trigger: Trigger::WheelScrollRight,
-                                    modifiers: Modifiers::empty(),
-                                },
-                                action: Action::FocusColumnRightUnderMouse,
-                                repeat: true,
-                                cooldown: None,
-                                allow_when_locked: false,
-                                allow_inhibiting: false,
-                                exit_mode: false,
-                                hotkey_overlay_title: None,
-                            });
-                            (bind_left, bind_right)
-                        } else {
-                            let config = self.niri.config.borrow();
-                            let bindings = make_binds_iter(
-                                &config,
-                                &mut self.niri.window_mru_ui,
-                                self.niri.active_mode.as_ref(),
-                                modifiers,
-                            );
-                            let bind_left = find_configured_bind(
-                                bindings.clone(),
-                                mod_key,
-                                Trigger::WheelScrollLeft,
-                                mods,
-                            );
-                            let bind_right = find_configured_bind(
-                                bindings,
-                                mod_key,
-                                Trigger::WheelScrollRight,
-                                mods,
-                            );
-                            (bind_left, bind_right)
-                        };
+                    let (bind_left, bind_right) = if overview_h && modifiers.is_empty() {
+                        let bind_left = Some(Bind {
+                            key: Key {
+                                trigger: Trigger::WheelScrollLeft,
+                                modifiers: Modifiers::empty(),
+                            },
+                            action: Action::FocusColumnLeftUnderMouse,
+                            repeat: true,
+                            cooldown: None,
+                            allow_when_locked: false,
+                            allow_inhibiting: false,
+                            exit_mode: false,
+                            hotkey_overlay_title: None,
+                        });
+                        let bind_right = Some(Bind {
+                            key: Key {
+                                trigger: Trigger::WheelScrollRight,
+                                modifiers: Modifiers::empty(),
+                            },
+                            action: Action::FocusColumnRightUnderMouse,
+                            repeat: true,
+                            cooldown: None,
+                            allow_when_locked: false,
+                            allow_inhibiting: false,
+                            exit_mode: false,
+                            hotkey_overlay_title: None,
+                        });
+                        (bind_left, bind_right)
+                    } else {
+                        let config = self.niri.config.borrow();
+                        let bindings = make_binds_iter(
+                            &config,
+                            &mut self.niri.window_mru_ui,
+                            self.niri.active_mode.as_ref(),
+                            modifiers,
+                        );
+                        let bind_left = find_configured_bind(
+                            bindings.clone(),
+                            mod_key,
+                            Trigger::WheelScrollLeft,
+                            mods,
+                        );
+                        let bind_right = find_configured_bind(
+                            bindings,
+                            mod_key,
+                            Trigger::WheelScrollRight,
+                            mods,
+                        );
+                        (bind_left, bind_right)
+                    };
 
                     if let Some(right) = bind_right {
                         self.handle_bind_ticks(&right, i32::from(ticks));
@@ -3386,8 +3396,7 @@ impl State {
                 let vertical = vertical_amount_v120.unwrap_or(0.);
                 let ticks = self.niri.vertical_wheel_tracker.accumulate(vertical);
                 if ticks != 0 {
-                    let (bind_up, bind_down) = if should_handle_in_overview && modifiers.is_empty()
-                    {
+                    let (bind_up, bind_down) = if overview_v && modifiers.is_empty() {
                         let bind_up = Some(Bind {
                             key: Key {
                                 trigger: Trigger::WheelScrollUp,
@@ -3415,7 +3424,7 @@ impl State {
                             hotkey_overlay_title: None,
                         });
                         (bind_up, bind_down)
-                    } else if should_handle_in_overview && modifiers == Modifiers::SHIFT {
+                    } else if overview_v && modifiers == Modifiers::SHIFT {
                         let bind_up = Some(Bind {
                             key: Key {
                                 trigger: Trigger::WheelScrollUp,
@@ -3488,7 +3497,16 @@ impl State {
             let horizontal = horizontal_amount.unwrap_or(0.);
             let vertical = vertical_amount.unwrap_or(0.);
 
-            if should_handle_in_overview && modifiers.is_empty() {
+            let mode_finger_binds = self.mode_binds_any(
+                &[
+                    Trigger::TouchpadScrollUp,
+                    Trigger::TouchpadScrollDown,
+                    Trigger::TouchpadScrollLeft,
+                    Trigger::TouchpadScrollRight,
+                ],
+                modifiers,
+            );
+            if should_handle_in_overview && !mode_finger_binds && modifiers.is_empty() {
                 let mut redraw = false;
 
                 let action = self
