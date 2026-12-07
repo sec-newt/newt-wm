@@ -35,8 +35,13 @@ pub fn is_modifier_keysym(sym: Keysym) -> bool {
             | Keysym::Hyper_L
             | Keysym::Hyper_R
             | Keysym::ISO_Level3_Shift
+            | Keysym::ISO_Level3_Latch
+            | Keysym::ISO_Level3_Lock
             | Keysym::ISO_Level5_Shift
+            | Keysym::ISO_Level5_Latch
+            | Keysym::ISO_Level5_Lock
             | Keysym::Caps_Lock
+            | Keysym::Shift_Lock
             | Keysym::Num_Lock
             | Keysym::Scroll_Lock
             | Keysym::ISO_Next_Group
@@ -59,13 +64,16 @@ impl State {
         self.niri.active_mode = Some(ActiveMode {
             name: name.to_owned(),
         });
+        self.niri.mode_epoch = self.niri.mode_epoch.wrapping_add(1);
         self.update_mods_with_binds();
         self.apply_mode_visuals();
     }
 
     /// Turns the active mode off. Does nothing if no mode is on.
     pub fn exit_mode(&mut self) {
-        self.niri.active_mode = None;
+        if self.niri.active_mode.take().is_some() {
+            self.niri.mode_epoch = self.niri.mode_epoch.wrapping_add(1);
+        }
         self.update_mods_with_binds();
         self.apply_mode_visuals();
     }

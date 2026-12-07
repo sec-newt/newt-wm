@@ -126,6 +126,7 @@ pub fn refresh(state: &mut State) {
     // A window that starts hidden (open-minimized, open-in-scratchpad) was never on an output.
     // Report it on the active output so that per-output taskbars still list it.
     let fallback_output = layout.active_output().cloned();
+    let connected: Vec<Output> = layout.outputs().cloned().collect();
     layout.with_windows(|mapped, output, _, _| {
         let presence = Presence::of(layout, &mapped.window);
         let output = match output {
@@ -153,6 +154,7 @@ pub fn refresh(state: &mut State) {
                     cur,
                     output,
                     presence,
+                    &connected,
                 );
             }
         });
@@ -176,6 +178,7 @@ pub fn refresh(state: &mut State) {
                 cur,
                 output.as_ref(),
                 Presence::Focused,
+                &connected,
             );
         });
     }
@@ -206,6 +209,7 @@ pub fn on_output_bound(state: &mut State, output: &Output, wl_output: &WlOutput)
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn refresh_toplevel(
     protocol_state: &mut ForeignToplevelManagerState,
     wl_surface: &WlSurface,
@@ -214,6 +218,7 @@ fn refresh_toplevel(
     current: &ToplevelState,
     output: Option<&Output>,
     presence: Presence,
+    connected: &[Output],
 ) {
     let states = to_state_vec(&current.states, presence);
 
@@ -248,10 +253,13 @@ fn refresh_toplevel(
                 states_changed = true;
             }
 
-            // A hidden window has no output in the layout. Keep reporting the output it was on, so
-            // that per-output taskbars keep listing it.
+            // A hidden window has no output in the layout. Keep reporting the output it was on
+            // while that output is connected, so that per-output taskbars keep listing it. Once
+            // it disconnects, move the window to the fallback output.
+            let keep_hidden_output =
+                presence.is_hidden() && data.output.as_ref().is_some_and(|o| connected.contains(o));
             let mut output_changed = false;
-            if !presence.is_hidden() && data.output.as_ref() != output {
+            if !keep_hidden_output && data.output.as_ref() != output {
                 data.output = output.cloned();
                 output_changed = true;
             }

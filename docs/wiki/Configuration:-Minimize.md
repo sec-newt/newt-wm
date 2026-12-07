@@ -2,7 +2,8 @@ The `minimize` config section configures minimized windows.
 
 Minimizing hides a window until you bring it back.
 Focus moves the way it would if the window closed.
-The window keeps its size, whether it was tiled or floating, and its floating position.
+A floating window keeps its size and position.
+A tiled window comes back as a new column of the same width; its height is worked out again, so a window that shared a column comes back full height.
 
 ```kdl
 minimize {

@@ -109,6 +109,9 @@ impl<W: LayoutElement> Layout<W> {
             )
         });
 
+        // A floating window that was fullscreen or maximized comes out of the scrolling layout
+        // with `is_floating == false`; keep it floating once it is unfullscreened.
+        let is_floating = removed.is_floating || removed.tile.restore_to_floating;
         monitors[mon_idx].add_tile(
             removed.tile,
             MonitorAddWindowTarget::Workspace {
@@ -119,7 +122,7 @@ impl<W: LayoutElement> Layout<W> {
             true,
             removed.width,
             removed.is_full_width,
-            removed.is_floating,
+            is_floating,
         );
         *active_monitor_idx = mon_idx;
 
@@ -188,6 +191,10 @@ impl<W: LayoutElement> Layout<W> {
         };
 
         let shown = self.scratchpads[idx].shown.clone();
+        // Hiding or moving a window mid-drag is not possible; wait for the drop.
+        if shown.iter().any(|id| self.is_interactively_moving(id)) {
+            return;
+        }
         if shown.is_empty() {
             self.show_scratchpad(idx);
             return;
@@ -224,7 +231,9 @@ impl<W: LayoutElement> Layout<W> {
             if pad.hidden.iter().any(|r| r.tile.window().id() == window) {
                 return Some((&pad.name, true));
             }
-            if pad.shown.contains(window) && self.is_floating_in_workspace(window) {
+            if pad.shown.contains(window)
+                && (self.is_floating_in_workspace(window) || self.is_interactively_moving(window))
+            {
                 return Some((&pad.name, false));
             }
         }
@@ -377,6 +386,14 @@ impl<W: LayoutElement> Layout<W> {
                 ActivateWindow::No
             };
 
+            // Scratchpad windows float, so a window that went in fullscreen or maximized comes
+            // back out windowed, at its floating size.
+            let mut removed = removed;
+            if !removed.tile.window().pending_sizing_mode().is_normal() {
+                let size = removed.tile.floating_window_size.unwrap_or_default();
+                removed.tile.window_mut().request_size_once(size, false);
+            }
+
             shown.push(removed.tile.window().id().clone());
             mon.add_tile(
                 removed.tile,
@@ -441,7 +458,10 @@ impl<W: LayoutElement> Layout<W> {
     fn prune_scratchpads(&mut self) {
         let mut scratchpads = mem::take(&mut self.scratchpads);
         for pad in &mut scratchpads {
-            pad.shown.retain(|id| self.is_floating_in_workspace(id));
+            // A window being dragged is in no workspace for now; it stays a member until it is
+            // dropped somewhere that is not floating.
+            pad.shown
+                .retain(|id| self.is_floating_in_workspace(id) || self.is_interactively_moving(id));
         }
         self.scratchpads = scratchpads;
     }
@@ -466,7 +486,7 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    fn is_interactively_moving(&self, window: &W::Id) -> bool {
+    pub(super) fn is_interactively_moving(&self, window: &W::Id) -> bool {
         matches!(
             &self.interactive_move,
             Some(InteractiveMoveState::Moving(move_)) if move_.tile.window().id() == window

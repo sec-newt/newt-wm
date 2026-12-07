@@ -147,10 +147,15 @@ impl Fixture {
 
     /// Scrolls the mouse wheel up by one notch.
     pub fn wheel_up(&mut self) {
+        self.wheel_up_ticks(1);
+    }
+
+    /// One wheel event that scrolls up by several notches at once.
+    pub fn wheel_up_ticks(&mut self, ticks: u8) {
         self.niri_state()
             .process_input_event::<TestInput>(InputEvent::PointerAxis {
                 event: TestAxisEvent {
-                    vertical_v120: -120.,
+                    vertical_v120: -120. * f64::from(ticks),
                 },
             });
     }

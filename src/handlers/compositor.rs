@@ -356,8 +356,9 @@ impl CompositorHandler for State {
 
                     if let Some(output) = output {
                         self.niri.queue_redraw(&output);
-                        self.niri.queue_redraw_mru_output();
                     }
+                    // A minimized window has no output but can still be in the MRU.
+                    self.niri.queue_redraw_mru_output();
                     return;
                 }
 

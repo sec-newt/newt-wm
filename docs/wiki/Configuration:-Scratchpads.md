@@ -45,7 +45,9 @@ That covers a taskbar click (wlr-foreign-toplevel `activate`), `niri msg action 
 
 ### Starting in a scratchpad
 
-The [`open-in-scratchpad`](./Configuration:-Window-Rules.md#open-in-scratchpad) window rule maps a new window straight into a scratchpad, hidden.
+The [`open-in-scratchpad`](./Configuration:-Window-Rules.md#open-in-scratchpad) window rule maps a new window straight into a scratchpad.
+If that scratchpad is hidden, the window starts hidden.
+If it is shown, the window joins it as a visible floating window.
 Pair it with `spawn-at-startup` for a drop-down terminal:
 
 ```kdl

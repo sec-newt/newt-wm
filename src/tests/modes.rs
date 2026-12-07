@@ -383,3 +383,64 @@ fn reload_keeps_mode_pointer_binds_live() {
     f.wheel_up();
     assert_eq!(zoom(&mut f), 2.0);
 }
+
+#[test]
+fn one_shot_wheel_bind_runs_once_per_event() {
+    let config = r#"
+mode "once" {
+    binds {
+        WheelScrollUp { zoom-in; }
+    }
+}
+"#;
+    let mut f = Fixture::with_config(Config::parse_mem(config).unwrap());
+    f.add_output(1, (1920, 1080));
+    f.niri_move_pointer_to_output(1);
+    enter(&mut f, "once");
+
+    // Three notches in one event: the first runs the bind and leaves the mode, so the rest must
+    // not run the mode's bind.
+    f.wheel_up_ticks(3);
+    assert_eq!(mode(&mut f), None);
+    assert_eq!(zoom(&mut f), 2.0);
+}
+
+#[test]
+fn general_pointer_bind_with_exit_mode_leaves_sticky_mode() {
+    let config = r#"
+binds {
+    WheelScrollUp exit-mode=true { zoom-in; }
+}
+
+mode "win" {
+    sticky
+    binds {
+        Left { focus-column-left; }
+    }
+}
+"#;
+    let mut f = Fixture::with_config(Config::parse_mem(config).unwrap());
+    f.add_output(1, (1920, 1080));
+    f.niri_move_pointer_to_output(1);
+    enter(&mut f, "win");
+
+    f.wheel_up();
+    assert_eq!(zoom(&mut f), 2.0);
+    assert_eq!(mode(&mut f), None);
+}
+
+#[test]
+fn entering_and_leaving_a_mode_bumps_the_epoch() {
+    let (mut f, _) = set_up("");
+    let start = f.niri().mode_epoch;
+    enter(&mut f, "win");
+    assert_ne!(f.niri().mode_epoch, start);
+    let entered = f.niri().mode_epoch;
+    f.niri_state().do_action(Action::ExitMode, false);
+    assert_ne!(f.niri().mode_epoch, entered);
+
+    // Leaving when no mode is on changes nothing, so a held key's repeat keeps going.
+    let left = f.niri().mode_epoch;
+    f.niri_state().do_action(Action::ExitMode, false);
+    assert_eq!(f.niri().mode_epoch, left);
+}

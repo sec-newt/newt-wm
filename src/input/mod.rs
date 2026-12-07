@@ -588,10 +588,17 @@ impl State {
         let repeat_timer =
             Timer::from_duration(Duration::from_millis(u64::from(config.repeat_delay)));
 
+        // A repeat belongs to the mode that was active when the key went down. Stop it once
+        // that mode is left or another one entered, so a held one-shot bind runs only once.
+        let mode_epoch = self.niri.mode_epoch;
         let token = self
             .niri
             .event_loop
             .insert_source(repeat_timer, move |_, _, state| {
+                if state.niri.mode_epoch != mode_epoch {
+                    state.niri.bind_repeat_timer = None;
+                    return TimeoutAction::Drop;
+                }
                 state.handle_bind(bind.clone());
                 TimeoutAction::ToDuration(repeat_duration)
             })
@@ -640,7 +647,7 @@ impl State {
         let enters_mode = matches!(bind.action, Action::EnterMode(_));
         let exit_mode = bind.exit_mode;
 
-        if !self.run_bind(bind) || !own_mode_bind || enters_mode {
+        if !self.run_bind(bind) || enters_mode {
             return;
         }
 
@@ -652,14 +659,37 @@ impl State {
             return;
         }
 
+        // An explicit `exit-mode=true` is honoured on any bind that runs in the mode, including
+        // general pointer binds kept by `keep-pointer-binds`.
+        if exit_mode {
+            self.exit_mode();
+            return;
+        }
+
+        // Only the mode's own binds end a one-shot mode.
+        if !own_mode_bind {
+            return;
+        }
+
         let sticky = self
             .niri
             .config
             .borrow()
             .find_mode(&active.name)
             .is_some_and(|mode| mode.sticky);
-        if exit_mode || !sticky {
+        if !sticky {
             self.exit_mode();
+        }
+    }
+
+    /// Runs a scroll bind once per tick, stopping early if a tick leaves or switches the mode.
+    fn handle_bind_ticks(&mut self, bind: &Bind, ticks: i32) {
+        let mode_epoch = self.niri.mode_epoch;
+        for _ in 0..ticks.max(0) {
+            if self.niri.mode_epoch != mode_epoch {
+                break;
+            }
+            self.handle_bind(bind.clone());
         }
     }
 
@@ -2324,6 +2354,7 @@ impl State {
             Action::RestoreMinimized => {
                 let window = self.niri.layout.minimized_windows().next();
                 if let Some(window) = window.map(|m| m.window.clone()) {
+                    self.niri.layer_shell_on_demand_focus = None;
                     self.focus_window(&window);
                 }
             }
@@ -2335,10 +2366,12 @@ impl State {
                     .find(|m| m.id().get() == id)
                     .map(|m| m.window.clone());
                 if let Some(window) = window {
+                    self.niri.layer_shell_on_demand_focus = None;
                     self.focus_window(&window);
                 }
             }
             Action::ToggleScratchpad(name) => {
+                self.niri.layer_shell_on_demand_focus = None;
                 self.niri.layout.toggle_scratchpad(&name);
                 self.maybe_warp_cursor_to_focus();
                 self.niri.queue_redraw_all();
@@ -3343,14 +3376,10 @@ impl State {
                         };
 
                     if let Some(right) = bind_right {
-                        for _ in 0..ticks {
-                            self.handle_bind(right.clone());
-                        }
+                        self.handle_bind_ticks(&right, i32::from(ticks));
                     }
                     if let Some(left) = bind_left {
-                        for _ in ticks..0 {
-                            self.handle_bind(left.clone());
-                        }
+                        self.handle_bind_ticks(&left, -i32::from(ticks));
                     }
                 }
 
@@ -3434,14 +3463,10 @@ impl State {
                     };
 
                     if let Some(down) = bind_down {
-                        for _ in 0..ticks {
-                            self.handle_bind(down.clone());
-                        }
+                        self.handle_bind_ticks(&down, i32::from(ticks));
                     }
                     if let Some(up) = bind_up {
-                        for _ in ticks..0 {
-                            self.handle_bind(up.clone());
-                        }
+                        self.handle_bind_ticks(&up, -i32::from(ticks));
                     }
                 }
 
@@ -3582,14 +3607,10 @@ impl State {
                     drop(config);
 
                     if let Some(right) = bind_right {
-                        for _ in 0..ticks {
-                            self.handle_bind(right.clone());
-                        }
+                        self.handle_bind_ticks(&right, i32::from(ticks));
                     }
                     if let Some(left) = bind_left {
-                        for _ in ticks..0 {
-                            self.handle_bind(left.clone());
-                        }
+                        self.handle_bind_ticks(&left, -i32::from(ticks));
                     }
                 }
 
@@ -3616,14 +3637,10 @@ impl State {
                     drop(config);
 
                     if let Some(down) = bind_down {
-                        for _ in 0..ticks {
-                            self.handle_bind(down.clone());
-                        }
+                        self.handle_bind_ticks(&down, i32::from(ticks));
                     }
                     if let Some(up) = bind_up {
-                        for _ in ticks..0 {
-                            self.handle_bind(up.clone());
-                        }
+                        self.handle_bind_ticks(&up, -i32::from(ticks));
                     }
                 }
 

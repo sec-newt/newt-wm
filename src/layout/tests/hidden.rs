@@ -482,3 +482,86 @@ fn hidden_windows_survive_output_removal() {
     assert_eq!(output_of(&layout, 1).as_deref(), Some("output1"));
     assert_eq!(output_of(&layout, 2).as_deref(), Some("output1"));
 }
+
+#[test]
+fn fullscreen_floating_window_restores_to_floating() {
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        window(1),
+        floating_window(2),
+        Op::FullscreenWindow(2),
+        Op::MinimizeWindow(Some(2)),
+        Op::RestoreMinimized,
+    ]);
+    assert!(!is_floating(&layout, 2));
+
+    check_ops_on_layout(
+        &mut layout,
+        [Op::SetFullscreenWindow {
+            window: 2,
+            is_fullscreen: false,
+        }],
+    );
+    assert!(is_floating(&layout, 2));
+}
+
+#[test]
+fn fullscreen_window_shows_floating_from_scratchpad() {
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        window(1),
+        window(2),
+        Op::FullscreenWindow(2),
+        Op::MoveWindowToScratchpad {
+            id: Some(2),
+            name: "s",
+        },
+        Op::ToggleScratchpad { name: "s" },
+    ]);
+    assert!(is_floating(&layout, 2));
+    assert_eq!(layout.scratchpad_of(&2), Some(("s", false)));
+
+    check_ops_on_layout(&mut layout, [Op::ToggleScratchpad { name: "s" }]);
+    assert_eq!(layout.scratchpad_of(&2), Some(("s", true)));
+}
+
+#[test]
+fn dragging_shown_member_keeps_membership() {
+    let mut layout = check_ops(two_windows_one_in_scratchpad());
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::ToggleScratchpad { name: "s" },
+            Op::InteractiveMoveBegin {
+                window: 1,
+                output_idx: 1,
+                px: 0.,
+                py: 0.,
+            },
+            Op::InteractiveMoveUpdate {
+                window: 1,
+                dx: 1000.,
+                dy: 0.,
+                output_idx: 1,
+                px: 0.,
+                py: 0.,
+            },
+        ],
+    );
+    assert!(layout.is_interactively_moving(&1));
+
+    // Toggling any scratchpad prunes membership; the dragged window must survive it, and toggling
+    // its own scratchpad waits for the drop.
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::ToggleScratchpad { name: "t" },
+            Op::ToggleScratchpad { name: "s" },
+        ],
+    );
+    assert_eq!(layout.scratchpad_of(&1), Some(("s", false)));
+
+    check_ops_on_layout(&mut layout, [Op::InteractiveMoveEnd { window: 1 }]);
+    assert_eq!(layout.scratchpad_of(&1), Some(("s", false)));
+    assert!(is_floating(&layout, 1));
+}
