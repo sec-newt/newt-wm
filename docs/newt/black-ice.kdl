@@ -72,8 +72,11 @@ binds {
 
 // The drop-down terminal: starts hidden in the "terminal" scratchpad, shown with Mod+Ctrl+Return.
 window-rule {
-    match app-id="scratch-term"
+    match app-id="^scratch-term$"
     open-in-scratchpad "terminal"
+    open-floating true
+    default-column-width { proportion 0.6; }
+    default-window-height { proportion 0.5; }
 }
 spawn-at-startup "alacritty" "--class" "scratch-term"
 
@@ -150,6 +153,9 @@ mode "a11y" {
     binds {
         WheelScrollUp   { zoom-in; }
         WheelScrollDown { zoom-out; }
+        // "+" is Shift+Equal on US layouts (binds match the level-1 keysym); Plus only fires
+        // on layouts where "+" is unshifted.
+        Shift+Equal { zoom-in; }
         Plus  { zoom-in; }
         Equal { zoom-in; }
         Minus { zoom-out; }

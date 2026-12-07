@@ -165,6 +165,18 @@ fn modifier_press_does_not_exit_mode() {
 }
 
 #[test]
+fn lock_and_group_keys_do_not_exit_mode() {
+    let (mut f, _) = set_up("");
+    enter(&mut f, "win");
+    f.press_key(evdev::NUMLOCK);
+    assert_eq!(mode(&mut f).as_deref(), Some("win"));
+    f.release_key(evdev::NUMLOCK);
+    f.press_key(evdev::SCROLLLOCK);
+    assert_eq!(mode(&mut f).as_deref(), Some("win"));
+    f.release_key(evdev::SCROLLLOCK);
+}
+
+#[test]
 fn shift_chord_runs_after_modifier() {
     let (mut f, _) = set_up("");
     enter(&mut f, "win");
@@ -325,8 +337,8 @@ fn reload_without_active_mode_exits_it() {
     enter(&mut f, "win");
     assert_eq!(active_colors(&mut f).0, green());
 
-    let config = Config::parse_mem("mode \"other\" {\n binds {\n T { spawn \"true\"; }\n }\n}")
-        .unwrap();
+    let config =
+        Config::parse_mem("mode \"other\" {\n binds {\n T { spawn \"true\"; }\n }\n}").unwrap();
     f.niri_state().reload_config(Ok(config));
     assert_eq!(mode(&mut f), None);
     assert_eq!(active_colors(&mut f).0, normal_color());
@@ -364,8 +376,9 @@ fn reload_keeps_mode_pointer_binds_live() {
     enter(&mut f, "win");
 
     // A reload that changes the binds recomputes which scrolls are live.
-    f.niri_state()
-        .reload_config(Ok(config("mode \"extra\" {\n binds {\n T { spawn \"true\"; }\n }\n}")));
+    f.niri_state().reload_config(Ok(config(
+        "mode \"extra\" {\n binds {\n T { spawn \"true\"; }\n }\n}",
+    )));
     assert_eq!(mode(&mut f).as_deref(), Some("win"));
     f.wheel_up();
     assert_eq!(zoom(&mut f), 2.0);

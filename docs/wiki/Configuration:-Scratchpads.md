@@ -53,6 +53,9 @@ window-rule {
     match app-id="^scratch-term$"
 
     open-in-scratchpad "terminal"
+    open-floating true
+    default-column-width { proportion 0.6; }
+    default-window-height { proportion 0.5; }
 }
 
 spawn-at-startup "alacritty" "--class" "scratch-term"

@@ -37,6 +37,13 @@ pub fn is_modifier_keysym(sym: Keysym) -> bool {
             | Keysym::ISO_Level3_Shift
             | Keysym::ISO_Level5_Shift
             | Keysym::Caps_Lock
+            | Keysym::Num_Lock
+            | Keysym::Scroll_Lock
+            | Keysym::ISO_Next_Group
+            | Keysym::ISO_Prev_Group
+            | Keysym::ISO_Level2_Latch
+            | Keysym::ISO_Group_Shift
+            | Keysym::Mode_switch
     )
 }
 

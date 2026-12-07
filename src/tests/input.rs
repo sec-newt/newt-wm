@@ -115,6 +115,8 @@ pub mod evdev {
     pub const Q: u32 = 16;
     pub const T: u32 = 20;
     pub const LEFT_SHIFT: u32 = 42;
+    pub const NUMLOCK: u32 = 69;
+    pub const SCROLLLOCK: u32 = 70;
     pub const LEFT: u32 = 105;
 }
 

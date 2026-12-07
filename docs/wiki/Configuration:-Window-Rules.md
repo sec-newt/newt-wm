@@ -552,6 +552,7 @@ window-rule {
 
 Set this to a name to open the window straight into that [scratchpad](./Configuration:-Scratchpads.md), hidden.
 It never takes focus.
+If the target scratchpad is currently shown, the new window joins it visibly, but unfocused.
 Show it later with `toggle-scratchpad`.
 This is how a drop-down terminal starts.
 

@@ -281,8 +281,10 @@ impl<W: LayoutElement> Tile<W> {
 
         let mut border_config = self.options.layout.border.merged_with(&rules.border);
         border_config.width = round_max1(border_config.width);
-        self.border
-            .update_config(with_mode_color(border_config.into(), self.options.mode_color));
+        self.border.update_config(with_mode_color(
+            border_config.into(),
+            self.options.mode_color,
+        ));
 
         let mut focus_ring_config = self
             .options
@@ -290,10 +292,8 @@ impl<W: LayoutElement> Tile<W> {
             .focus_ring
             .merged_with(&rules.focus_ring);
         focus_ring_config.width = round_max1(focus_ring_config.width);
-        self.focus_ring.update_config(with_mode_color(
-            focus_ring_config,
-            self.options.mode_color,
-        ));
+        self.focus_ring
+            .update_config(with_mode_color(focus_ring_config, self.options.mode_color));
 
         let shadow_config = self.options.layout.shadow.merged_with(&rules.shadow);
         self.shadow.update_config(shadow_config);
@@ -447,8 +447,10 @@ impl<W: LayoutElement> Tile<W> {
         let rules = self.window.rules();
         let mut border_config = self.options.layout.border.merged_with(&rules.border);
         border_config.width = round_max1(border_config.width);
-        self.border
-            .update_config(with_mode_color(border_config.into(), self.options.mode_color));
+        self.border.update_config(with_mode_color(
+            border_config.into(),
+            self.options.mode_color,
+        ));
 
         let mut focus_ring_config = self
             .options
@@ -456,10 +458,8 @@ impl<W: LayoutElement> Tile<W> {
             .focus_ring
             .merged_with(&rules.focus_ring);
         focus_ring_config.width = round_max1(focus_ring_config.width);
-        self.focus_ring.update_config(with_mode_color(
-            focus_ring_config,
-            self.options.mode_color,
-        ));
+        self.focus_ring
+            .update_config(with_mode_color(focus_ring_config, self.options.mode_color));
 
         let shadow_config = self.options.layout.shadow.merged_with(&rules.shadow);
         self.shadow.update_config(shadow_config);

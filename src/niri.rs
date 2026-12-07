@@ -1024,6 +1024,7 @@ impl State {
     /// Does nothing for a window that is already hidden (minimized or in a hidden scratchpad).
     pub fn minimize_window(&mut self, window: &Window) {
         self.niri.layout.minimize_window(Some(window));
+        self.maybe_warp_cursor_to_focus();
         // FIXME: granular
         self.niri.queue_redraw_all();
     }

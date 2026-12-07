@@ -663,7 +663,9 @@ impl State {
         }
     }
 
-    /// Runs the bind's action, respecting the cooldown. Returns whether the action ran.
+    /// Runs the bind's action, respecting the cooldown. Returns true unless the bind was
+    /// skipped for being on cooldown (or, with a cooldown, locked); an action that `do_action`
+    /// itself refuses (e.g. while locked) still counts as handled.
     fn run_bind(&mut self, bind: Bind) -> bool {
         let Some(cooldown) = bind.cooldown else {
             self.do_action(bind.action, bind.allow_when_locked);
@@ -4562,7 +4564,9 @@ fn should_intercept_key<'a>(
             repeat: false,
             cooldown: None,
             allow_when_locked: false,
-            allow_inhibiting: true,
+            // Unbound keys must exit the mode even while a shortcuts inhibitor is active, or
+            // there is no keyboard way out.
+            allow_inhibiting: false,
             exit_mode: false,
             hotkey_overlay_title: None,
         });
