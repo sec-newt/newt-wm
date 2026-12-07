@@ -284,6 +284,17 @@ fn collect_actions(config: &Config) -> Vec<&Action> {
         }
     }
 
+    // Scratchpads are shown when bound, one line per bound name.
+    for bind in binds {
+        if matches!(
+            bind.action,
+            Action::ToggleScratchpad(_) | Action::MoveWindowToScratchpad(..)
+        ) && !actions.contains(&&bind.action)
+        {
+            actions.push(&bind.action);
+        }
+    }
+
     // Screenshot is not as important, can omit if not bound.
     if let Some(bind) = binds
         .iter()
@@ -515,6 +526,10 @@ fn action_name(action: &Action) -> String {
         Action::MinimizeWindow(_) => String::from("Minimize Focused Window"),
         Action::RestoreMinimized => String::from("Restore Last Minimized Window"),
         Action::RestoreWindow(_) => String::from("Restore Minimized Window"),
+        Action::ToggleScratchpad(name) => format!("Toggle Scratchpad {}", escape_markup(name)),
+        Action::MoveWindowToScratchpad(name, _) => {
+            format!("Move Window to Scratchpad {}", escape_markup(name))
+        }
         Action::Screenshot(_, _) => String::from("Take a Screenshot"),
         Action::Spawn(args) => format!(
             "Spawn <span face='monospace' bgcolor='#000000'>{}</span>",
@@ -527,6 +542,12 @@ fn action_name(action: &Action) -> String {
         ),
         _ => String::from("FIXME: Unknown"),
     }
+}
+
+fn escape_markup(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn key_name(screen_reader: bool, mod_key: ModKey, key: &Key) -> String {
@@ -700,6 +721,31 @@ mod tests {
         assert_snapshot!(
             check(binds, Action::RestoreMinimized),
             @" Super + Page Up : Restore Last Minimized Window"
+        );
+    }
+
+    #[test]
+    fn bound_scratchpad_actions_are_listed() {
+        let config = Config::default();
+        let actions = collect_actions(&config);
+        assert!(!actions
+            .iter()
+            .any(|a| matches!(a, Action::ToggleScratchpad(_))));
+
+        let binds = "binds {\n    Mod+S { toggle-scratchpad \"magic\"; }\n    Mod+Shift+S { move-window-to-scratchpad \"magic\"; }\n}";
+        let config = Config::parse_mem(binds).unwrap();
+        let actions = collect_actions(&config);
+        let toggle = Action::ToggleScratchpad(String::from("magic"));
+        let to_pad = Action::MoveWindowToScratchpad(String::from("magic"), None);
+        assert!(actions.contains(&&toggle));
+        assert!(actions.contains(&&to_pad));
+        assert_snapshot!(
+            check(binds, toggle),
+            @" Super + S : Toggle Scratchpad magic"
+        );
+        assert_snapshot!(
+            check(binds, to_pad),
+            @" Super + Shift + S : Move Window to Scratchpad magic"
         );
     }
 

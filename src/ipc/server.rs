@@ -516,6 +516,7 @@ fn make_ipc_window(
     mapped: &Mapped,
     workspace_id: Option<WorkspaceId>,
     is_minimized: bool,
+    scratchpad: Option<String>,
     layout: WindowLayout,
 ) -> niri_ipc::Window {
     with_toplevel_role(mapped.toplevel(), |role| niri_ipc::Window {
@@ -528,9 +529,17 @@ fn make_ipc_window(
         is_floating: mapped.is_floating(),
         is_urgent: mapped.is_urgent(),
         is_minimized,
+        scratchpad,
         layout,
         focus_timestamp: mapped.get_focus_timestamp().map(Timestamp::from),
     })
+}
+
+/// Name of the scratchpad the window is in, shown or hidden.
+fn scratchpad_name(layout: &crate::layout::Layout<Mapped>, mapped: &Mapped) -> Option<String> {
+    layout
+        .scratchpad_of(&mapped.window)
+        .map(|(name, _)| name.to_owned())
 }
 
 /// The IPC windows, as `niri msg windows` would list them.
@@ -539,7 +548,14 @@ pub fn ipc_windows(layout: &crate::layout::Layout<Mapped>) -> Vec<niri_ipc::Wind
     let mut windows = Vec::new();
     layout.with_windows(|mapped, _, ws_id, window_layout| {
         let is_minimized = layout.is_minimized(&mapped.window);
-        windows.push(make_ipc_window(mapped, ws_id, is_minimized, window_layout));
+        let scratchpad = scratchpad_name(layout, mapped);
+        windows.push(make_ipc_window(
+            mapped,
+            ws_id,
+            is_minimized,
+            scratchpad,
+            window_layout,
+        ));
     });
     windows
 }
@@ -725,9 +741,11 @@ impl State {
             }
 
             let is_minimized = layout.is_minimized(&mapped.window);
+            let scratchpad = scratchpad_name(layout, mapped);
 
             let Some(ipc_win) = state.windows.get(&id) else {
-                let window = make_ipc_window(mapped, ws_id, is_minimized, window_layout);
+                let window =
+                    make_ipc_window(mapped, ws_id, is_minimized, scratchpad, window_layout);
                 events.push(Event::WindowOpenedOrChanged { window });
                 return;
             };
@@ -735,14 +753,16 @@ impl State {
             let workspace_id = ws_id.map(|id| id.get());
             let mut changed = ipc_win.workspace_id != workspace_id
                 || ipc_win.is_floating != mapped.is_floating()
-                || ipc_win.is_minimized != is_minimized;
+                || ipc_win.is_minimized != is_minimized
+                || ipc_win.scratchpad != scratchpad;
 
             changed |= with_toplevel_role(mapped.toplevel(), |role| {
                 ipc_win.title != role.title || ipc_win.app_id != role.app_id
             });
 
             if changed {
-                let window = make_ipc_window(mapped, ws_id, is_minimized, window_layout);
+                let window =
+                    make_ipc_window(mapped, ws_id, is_minimized, scratchpad, window_layout);
                 events.push(Event::WindowOpenedOrChanged { window });
                 return;
             }

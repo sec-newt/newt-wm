@@ -76,6 +76,9 @@ pub struct ResolvedWindowRules {
     /// Whether the window should open minimized.
     pub open_minimized: Option<bool>,
 
+    /// Name of the scratchpad the window should open hidden in.
+    pub open_in_scratchpad: Option<String>,
+
     /// Extra bound on the minimum window width.
     pub min_width: Option<u16>,
     /// Extra bound on the minimum window height.
@@ -262,6 +265,10 @@ impl ResolvedWindowRules {
 
                 if let Some(x) = rule.open_minimized {
                     resolved.open_minimized = Some(x);
+                }
+
+                if let Some(x) = &rule.open_in_scratchpad {
+                    resolved.open_in_scratchpad = Some(x.clone());
                 }
 
                 if let Some(x) = rule.min_width {

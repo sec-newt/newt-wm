@@ -542,7 +542,7 @@ impl ForeignToplevelHandler for State {
     fn activate(&mut self, wl_surface: WlSurface) {
         if let Some((mapped, _)) = self.niri.layout.find_window_and_output(&wl_surface) {
             let window = mapped.window.clone();
-            if self.niri.layout.is_minimized(&window) {
+            if self.niri.layout.is_hidden(&window) {
                 // Restoring moves the window, so treat it like any other focus change.
                 self.focus_window(&window);
             } else {
@@ -852,7 +852,7 @@ impl XdgActivationHandler for State {
                     mapped.set_urgent(true);
                     self.niri.queue_redraw_all();
                 } else {
-                    if self.niri.layout.is_minimized(&window) {
+                    if self.niri.layout.is_hidden(&window) {
                         // Restoring moves the window, so treat it like any other focus change.
                         self.focus_window(&window);
                     } else {

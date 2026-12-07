@@ -948,6 +948,28 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         id: u64,
     },
+    /// Show, hide, or bring over a named scratchpad.
+    ///
+    /// Scratchpads are created on first use.
+    ToggleScratchpad {
+        /// Name of the scratchpad.
+        #[cfg_attr(feature = "clap", arg())]
+        name: String,
+    },
+    /// Put a window in a named scratchpad.
+    ///
+    /// If the scratchpad is hidden, the window is hidden with it. If it is shown, the window joins
+    /// it as a floating window.
+    MoveWindowToScratchpad {
+        /// Name of the scratchpad.
+        #[cfg_attr(feature = "clap", arg())]
+        name: String,
+        /// Id of the window to move.
+        ///
+        /// If `None`, uses the focused window.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: Option<u64>,
+    },
     /// Toggle dimming the whole screen.
     ToggleScreenDim {},
     /// Dim the whole screen.
@@ -1378,6 +1400,10 @@ pub struct Window {
     ///
     /// A minimized window is hidden and has no workspace.
     pub is_minimized: bool,
+    /// Name of the scratchpad this window is in, whether shown or hidden.
+    ///
+    /// A window hidden in a scratchpad has no workspace.
+    pub scratchpad: Option<String>,
     /// Position- and size-related properties of the window.
     pub layout: WindowLayout,
     /// Timestamp when the window was most recently focused.

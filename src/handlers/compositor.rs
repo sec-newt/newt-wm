@@ -152,13 +152,21 @@ impl CompositorHandler for State {
 
                     // A window that opens minimized goes straight into the minimized list and
                     // never takes focus, whatever open-focused says.
-                    //
-                    // TODO(open-in-scratchpad): open-minimized wins over open-in-scratchpad when
-                    // both match; warn and ignore the scratchpad here.
                     let open_minimized = rules.open_minimized == Some(true);
 
+                    // A window that opens in a scratchpad is hidden right away and never takes
+                    // focus. Opening minimized wins over it.
+                    let open_in_scratchpad = rules.open_in_scratchpad.clone();
+                    if open_minimized && open_in_scratchpad.is_some() {
+                        warn!(
+                            "window rules match both open-minimized and open-in-scratchpad; \
+                             opening minimized"
+                        );
+                    }
+                    let open_in_scratchpad = open_in_scratchpad.filter(|_| !open_minimized);
+
                     // Figure out if we should activate the window.
-                    let activate = if open_minimized {
+                    let activate = if open_minimized || open_in_scratchpad.is_some() {
                         Some(ActivateWindow::No)
                     } else {
                         rules.open_focused.map(|focus| {
@@ -249,6 +257,18 @@ impl CompositorHandler for State {
                         // The window was added without focus; now hide it. There's nothing to
                         // animate.
                         self.niri.layout.minimize_window(Some(&window));
+                        if let Some(output) = output {
+                            self.niri.queue_redraw(&output);
+                        }
+                        return;
+                    }
+
+                    if let Some(name) = open_in_scratchpad {
+                        // The window was added without focus; now hide it. There's nothing to
+                        // animate.
+                        self.niri
+                            .layout
+                            .move_window_to_scratchpad(Some(&window), &name);
                         if let Some(output) = output {
                             self.niri.queue_redraw(&output);
                         }

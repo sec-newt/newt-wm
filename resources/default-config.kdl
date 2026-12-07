@@ -513,6 +513,11 @@ binds {
     // See docs/wiki/Configuration:-Minimize.md in the newt-wm repository for details.
     // Mod+Page_Down      { minimize-window; }
     // Mod+Page_Up        { restore-minimized; }
+
+    // Scratchpads: named groups of windows that you show and hide together.
+    // See docs/wiki/Configuration:-Scratchpads.md in the newt-wm repository for details.
+    // Mod+S              { toggle-scratchpad "magic"; }
+    // Mod+Shift+S        { move-window-to-scratchpad "magic"; }
     Mod+U              { focus-workspace-down; }
     Mod+I              { focus-workspace-up; }
     Mod+Ctrl+Page_Down { move-column-to-workspace-down; }

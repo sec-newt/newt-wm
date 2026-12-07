@@ -2336,6 +2336,29 @@ impl State {
                     self.focus_window(&window);
                 }
             }
+            Action::ToggleScratchpad(name) => {
+                self.niri.layout.toggle_scratchpad(&name);
+                self.maybe_warp_cursor_to_focus();
+                self.niri.queue_redraw_all();
+            }
+            Action::MoveWindowToScratchpad(name, id) => {
+                let window = match id {
+                    None => self.niri.layout.focus().map(|m| m.window.clone()),
+                    Some(id) => self
+                        .niri
+                        .layout
+                        .windows()
+                        .find(|(_, m)| m.id().get() == id)
+                        .map(|(_, m)| m.window.clone()),
+                };
+                if let Some(window) = window {
+                    self.niri
+                        .layout
+                        .move_window_to_scratchpad(Some(&window), &name);
+                    self.maybe_warp_cursor_to_focus();
+                    self.niri.queue_redraw_all();
+                }
+            }
             Action::ToggleInvert => {
                 self.niri.screen_filter.invert = !self.niri.screen_filter.invert;
                 self.niri.queue_redraw_all();

@@ -373,6 +373,10 @@ impl Window {
         self.xdg_toplevel.unset_maximized();
     }
 
+    pub fn destroy_toplevel(&self) {
+        self.xdg_toplevel.destroy();
+    }
+
     pub fn set_minimized(&self) {
         self.xdg_toplevel.set_minimized();
     }

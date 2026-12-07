@@ -112,5 +112,12 @@ fn wiki_docs_parses() {
 #[test]
 fn black_ice_example_parses() {
     let code = include_str!("../../docs/newt/black-ice.kdl");
-    niri_config::Config::parse_mem(code).unwrap();
+    let config = niri_config::Config::parse_mem(code).unwrap();
+
+    let modes: Vec<_> = config.modes.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(modes, ["window", "launch", "a11y"]);
+    assert!(config
+        .window_rules
+        .iter()
+        .any(|r| r.open_in_scratchpad.as_deref() == Some("terminal")));
 }

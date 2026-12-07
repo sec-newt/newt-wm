@@ -12,6 +12,7 @@ mod layer_shell;
 mod minimize;
 mod modes;
 mod remove_output;
+mod scratchpad;
 mod screen_filter;
 mod transactions;
 mod visuals;

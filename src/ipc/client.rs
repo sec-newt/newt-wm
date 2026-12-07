@@ -710,6 +710,16 @@ fn print_window(window: &Window) {
         println!("  Minimized: yes");
     }
 
+    if let Some(name) = &window.scratchpad {
+        // A hidden scratchpad window has no workspace.
+        let hidden = if window.workspace_id.is_none() {
+            " (hidden)"
+        } else {
+            ""
+        };
+        println!("  Scratchpad: \"{name}\"{hidden}");
+    }
+
     let WindowLayout {
         pos_in_scrolling_layout,
         tile_size,

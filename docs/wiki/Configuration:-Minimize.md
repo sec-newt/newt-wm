@@ -31,7 +31,7 @@ Minimizing an already minimized window does nothing.
 
 By default a restored window goes onto the active monitor's active workspace.
 A tiled window becomes a new column to the right of the active column.
-A floating window goes back to its floating position.
+A floating window goes back to its floating position, clamped onto the output it returns to.
 The restored window is focused.
 
 The recent windows switcher lists minimized windows in every scope, sorted by focus time like the others.

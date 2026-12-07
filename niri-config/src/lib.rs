@@ -2078,6 +2078,7 @@ mod tests {
                         true,
                     ),
                     open_minimized: None,
+                    open_in_scratchpad: None,
                     min_width: None,
                     min_height: None,
                     max_width: None,

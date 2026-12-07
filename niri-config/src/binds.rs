@@ -371,6 +371,11 @@ pub enum Action {
     MinimizeWindow(#[knuffel(property(name = "id"))] Option<u64>),
     RestoreMinimized,
     RestoreWindow(#[knuffel(property(name = "id"))] u64),
+    ToggleScratchpad(#[knuffel(argument)] String),
+    MoveWindowToScratchpad(
+        #[knuffel(argument)] String,
+        #[knuffel(property(name = "id"))] Option<u64>,
+    ),
     ToggleScreenDim,
     ScreenDimOn,
     ScreenDimOff,
@@ -721,6 +726,10 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::MinimizeWindow { id } => Self::MinimizeWindow(id),
             niri_ipc::Action::RestoreMinimized {} => Self::RestoreMinimized,
             niri_ipc::Action::RestoreWindow { id } => Self::RestoreWindow(id),
+            niri_ipc::Action::ToggleScratchpad { name } => Self::ToggleScratchpad(name),
+            niri_ipc::Action::MoveWindowToScratchpad { name, id } => {
+                Self::MoveWindowToScratchpad(name, id)
+            }
             niri_ipc::Action::ToggleScreenDim {} => Self::ToggleScreenDim,
             niri_ipc::Action::ScreenDimOn {} => Self::ScreenDimOn,
             niri_ipc::Action::ScreenDimOff {} => Self::ScreenDimOff,
@@ -1136,6 +1145,29 @@ mod tests {
                 trigger: Trigger::Keysym(Keysym::a),
                 modifiers: Modifiers::ISO_LEVEL5_SHIFT
             },
+        );
+    }
+
+    #[test]
+    fn scratchpad_actions_parse() {
+        let c = crate::Config::parse_mem(
+            r#"
+            binds {
+                Mod+S { toggle-scratchpad "magic"; }
+                Mod+Shift+S { move-window-to-scratchpad "magic"; }
+                Mod+Ctrl+S { move-window-to-scratchpad "terminal" id=7; }
+            }
+            "#,
+        )
+        .unwrap();
+        let actions: Vec<_> = c.binds.0.iter().map(|b| b.action.clone()).collect();
+        assert_eq!(
+            actions,
+            [
+                Action::ToggleScratchpad(String::from("magic")),
+                Action::MoveWindowToScratchpad(String::from("magic"), None),
+                Action::MoveWindowToScratchpad(String::from("terminal"), Some(7)),
+            ]
         );
     }
 }

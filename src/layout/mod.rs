@@ -1622,6 +1622,10 @@ impl<W: LayoutElement> Layout<W> {
             return;
         }
 
+        // Activating a window hidden in a scratchpad shows the scratchpad, then focuses that
+        // window (rather than the most recently focused one).
+        self.show_scratchpad_of(window);
+
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             if move_.tile.window().id() == window {
                 return;

@@ -49,6 +49,7 @@ window-rule {
     open-floating true
     open-focused false
     open-minimized true
+    open-in-scratchpad "terminal"
 
     // Properties that apply continuously.
     draw-border-with-background false
@@ -544,6 +545,23 @@ window-rule {
     match app-id="^mail-bridge$"
 
     open-minimized true
+}
+```
+
+#### `open-in-scratchpad`
+
+Set this to a name to open the window straight into that [scratchpad](./Configuration:-Scratchpads.md), hidden.
+It never takes focus.
+Show it later with `toggle-scratchpad`.
+This is how a drop-down terminal starts.
+
+If `open-minimized` also matches, the window opens minimized instead and niri logs a warning.
+
+```kdl
+window-rule {
+    match app-id="^scratch-term$"
+
+    open-in-scratchpad "terminal"
 }
 ```
 

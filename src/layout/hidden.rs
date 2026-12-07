@@ -204,6 +204,20 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
+    /// Shows the scratchpad that holds this window hidden, so that the window can be activated.
+    ///
+    /// Does nothing for a window that is not hidden in a scratchpad.
+    pub(super) fn show_scratchpad_of(&mut self, window: &W::Id) {
+        let idx = self.scratchpads.iter().position(|pad| {
+            pad.hidden
+                .iter()
+                .any(|removed| removed.tile.window().id() == window)
+        });
+        if let Some(idx) = idx {
+            self.show_scratchpad(idx);
+        }
+    }
+
     /// The scratchpad a window is in, and whether it is hidden.
     pub fn scratchpad_of(&self, window: &W::Id) -> Option<(&str, bool)> {
         for pad in &self.scratchpads {
@@ -236,7 +250,7 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     /// Whether the window is minimized or hidden in a scratchpad.
-    pub(super) fn is_hidden(&self, window: &W::Id) -> bool {
+    pub fn is_hidden(&self, window: &W::Id) -> bool {
         self.hidden_tiles().any(|tile| tile.window().id() == window)
     }
 
