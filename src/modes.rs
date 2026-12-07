@@ -3,6 +3,7 @@
 use smithay::input::keyboard::Keysym;
 use tracing::warn;
 
+use crate::input::{mods_with_finger_scroll_binds, mods_with_mouse_binds, mods_with_wheel_binds};
 use crate::niri::State;
 
 /// The mode that is currently on.
@@ -52,10 +53,28 @@ impl State {
         self.niri.active_mode = Some(ActiveMode {
             name: name.to_owned(),
         });
+        self.update_mods_with_binds();
     }
 
     /// Turns the active mode off. Does nothing if no mode is on.
     pub fn exit_mode(&mut self) {
         self.niri.active_mode = None;
+        self.update_mods_with_binds();
+    }
+
+    /// Recomputes which modifier sets have live mouse, wheel and touchpad-scroll binds.
+    ///
+    /// These depend on the active mode, so they change whenever it does.
+    fn update_mods_with_binds(&mut self) {
+        let config = self.niri.config.borrow();
+        let mod_key = self.backend.mod_key(&config);
+        let active = self.niri.active_mode.as_ref();
+        let mouse = mods_with_mouse_binds(mod_key, &config, active);
+        let wheel = mods_with_wheel_binds(mod_key, &config, active);
+        let finger_scroll = mods_with_finger_scroll_binds(mod_key, &config, active);
+        drop(config);
+        self.niri.mods_with_mouse_binds = mouse;
+        self.niri.mods_with_wheel_binds = wheel;
+        self.niri.mods_with_finger_scroll_binds = finger_scroll;
     }
 }

@@ -1578,10 +1578,13 @@ impl State {
             self.niri
                 .hotkey_overlay
                 .on_hotkey_config_updated(new_mod_key);
-            self.niri.mods_with_mouse_binds = mods_with_mouse_binds(new_mod_key, &config);
-            self.niri.mods_with_wheel_binds = mods_with_wheel_binds(new_mod_key, &config);
-            self.niri.mods_with_finger_scroll_binds =
-                mods_with_finger_scroll_binds(new_mod_key, &config);
+            let active_mode = self.niri.active_mode.as_ref();
+            let mouse = mods_with_mouse_binds(new_mod_key, &config, active_mode);
+            let wheel = mods_with_wheel_binds(new_mod_key, &config, active_mode);
+            let finger_scroll = mods_with_finger_scroll_binds(new_mod_key, &config, active_mode);
+            self.niri.mods_with_mouse_binds = mouse;
+            self.niri.mods_with_wheel_binds = wheel;
+            self.niri.mods_with_finger_scroll_binds = finger_scroll;
         }
 
         if config.window_rules != old_config.window_rules {
@@ -2455,9 +2458,9 @@ impl Niri {
             CursorManager::new(&config_.cursor.xcursor_theme, config_.cursor.xcursor_size);
 
         let mod_key = backend.mod_key(&config.borrow());
-        let mods_with_mouse_binds = mods_with_mouse_binds(mod_key, &config_);
-        let mods_with_wheel_binds = mods_with_wheel_binds(mod_key, &config_);
-        let mods_with_finger_scroll_binds = mods_with_finger_scroll_binds(mod_key, &config_);
+        let mods_with_mouse_binds = mods_with_mouse_binds(mod_key, &config_, None);
+        let mods_with_wheel_binds = mods_with_wheel_binds(mod_key, &config_, None);
+        let mods_with_finger_scroll_binds = mods_with_finger_scroll_binds(mod_key, &config_, None);
 
         let screenshot_ui = ScreenshotUi::new(animation_clock.clone(), config.clone());
         let window_mru_ui = WindowMruUi::new(config.clone());

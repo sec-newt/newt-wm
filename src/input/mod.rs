@@ -5157,17 +5157,31 @@ pub fn apply_libinput_settings(config: &niri_config::Input, device: &mut input::
     }
 }
 
-/// Modifier sets of the general binds and of every mode's binds that use one of the triggers.
+/// Modifier sets of the binds that are live right now and use one of the triggers.
 ///
-/// Mode binds count too, so a bare wheel bind inside a mode is seen even with no general one.
+/// With a mode on, those are the mode's binds plus (unless `keep-pointer-binds false`) the general
+/// non-keysym binds. Binds of modes that are off must not count: the wheel and touchpad handlers
+/// swallow every scroll whose modifiers are in the set.
 pub fn mods_with_binds(
     mod_key: ModKey,
     config: &Config,
+    active_mode: Option<&ActiveMode>,
     triggers: &[Trigger],
 ) -> HashSet<Modifiers> {
-    let mode_binds = config.modes.iter().flat_map(|mode| &mode.binds);
+    let mode = active_mode.and_then(|active| config.find_mode(&active.name));
+    let binds: Vec<&Bind> = match mode {
+        None => config.binds.0.iter().collect(),
+        Some(mode) => mode
+            .binds
+            .iter()
+            .chain(config.binds.0.iter().filter(|b| {
+                mode.keep_pointer_binds && !matches!(b.key.trigger, Trigger::Keysym(_))
+            }))
+            .collect(),
+    };
+
     let mut rv = HashSet::new();
-    for bind in config.binds.0.iter().chain(mode_binds) {
+    for bind in binds {
         if !triggers.contains(&bind.key.trigger) {
             continue;
         }
@@ -5184,10 +5198,15 @@ pub fn mods_with_binds(
     rv
 }
 
-pub fn mods_with_mouse_binds(mod_key: ModKey, config: &Config) -> HashSet<Modifiers> {
+pub fn mods_with_mouse_binds(
+    mod_key: ModKey,
+    config: &Config,
+    active_mode: Option<&ActiveMode>,
+) -> HashSet<Modifiers> {
     mods_with_binds(
         mod_key,
         config,
+        active_mode,
         &[
             Trigger::MouseLeft,
             Trigger::MouseRight,
@@ -5198,10 +5217,15 @@ pub fn mods_with_mouse_binds(mod_key: ModKey, config: &Config) -> HashSet<Modifi
     )
 }
 
-pub fn mods_with_wheel_binds(mod_key: ModKey, config: &Config) -> HashSet<Modifiers> {
+pub fn mods_with_wheel_binds(
+    mod_key: ModKey,
+    config: &Config,
+    active_mode: Option<&ActiveMode>,
+) -> HashSet<Modifiers> {
     mods_with_binds(
         mod_key,
         config,
+        active_mode,
         &[
             Trigger::WheelScrollUp,
             Trigger::WheelScrollDown,
@@ -5211,10 +5235,15 @@ pub fn mods_with_wheel_binds(mod_key: ModKey, config: &Config) -> HashSet<Modifi
     )
 }
 
-pub fn mods_with_finger_scroll_binds(mod_key: ModKey, config: &Config) -> HashSet<Modifiers> {
+pub fn mods_with_finger_scroll_binds(
+    mod_key: ModKey,
+    config: &Config,
+    active_mode: Option<&ActiveMode>,
+) -> HashSet<Modifiers> {
     mods_with_binds(
         mod_key,
         config,
+        active_mode,
         &[
             Trigger::TouchpadScrollUp,
             Trigger::TouchpadScrollDown,

@@ -241,3 +241,41 @@ fn locking_exits_mode() {
     f.roundtrip(id);
     assert_eq!(mode(&mut f), None);
 }
+
+/// A bare wheel bind that lives only inside a mode.
+const MODE_ONLY_WHEEL: &str = r#"
+mode "scroll" {
+    sticky
+    binds {
+        WheelScrollUp { zoom-in; }
+    }
+}
+"#;
+
+fn set_up_mode_only_wheel() -> Fixture {
+    let mut f = Fixture::with_config(Config::parse_mem(MODE_ONLY_WHEEL).unwrap());
+    f.add_output(1, (1920, 1080));
+    f.niri_move_pointer_to_output(1);
+    f
+}
+
+#[test]
+fn mode_only_wheel_bind_does_not_swallow_scroll_when_mode_is_off() {
+    let mut f = set_up_mode_only_wheel();
+    assert!(f.niri().mods_with_wheel_binds.is_empty());
+    f.wheel_up();
+    assert_eq!(zoom(&mut f), 1.0);
+}
+
+#[test]
+fn mode_only_wheel_bind_works_while_mode_is_on_and_stops_after() {
+    let mut f = set_up_mode_only_wheel();
+    enter(&mut f, "scroll");
+    f.wheel_up();
+    assert_eq!(zoom(&mut f), 2.0);
+
+    f.niri_state().do_action(Action::ExitMode, false);
+    assert!(f.niri().mods_with_wheel_binds.is_empty());
+    f.wheel_up();
+    assert_eq!(zoom(&mut f), 2.0);
+}
