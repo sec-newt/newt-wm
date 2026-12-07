@@ -61,6 +61,12 @@ impl State {
             warn!("enter-mode: no mode named `{name}`");
             return;
         }
+        // The screenshot UI owns the keyboard and Escape there cancels it, so a mode entered now
+        // (e.g. over IPC) could not be left with Escape.
+        if self.niri.screenshot_ui.is_open() {
+            warn!("enter-mode: ignored while the screenshot UI is open");
+            return;
+        }
 
         self.niri.active_mode = Some(ActiveMode {
             name: name.to_owned(),

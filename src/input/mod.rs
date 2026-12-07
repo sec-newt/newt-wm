@@ -3428,7 +3428,9 @@ impl State {
                         let bind_up = Some(Bind {
                             key: Key {
                                 trigger: Trigger::WheelScrollUp,
-                                modifiers: Modifiers::empty(),
+                                // The real modifiers, so this is never mistaken for a mode's bare
+                                // wheel bind.
+                                modifiers: Modifiers::SHIFT,
                             },
                             action: Action::FocusColumnLeftUnderMouse,
                             repeat: true,
@@ -3441,7 +3443,9 @@ impl State {
                         let bind_down = Some(Bind {
                             key: Key {
                                 trigger: Trigger::WheelScrollDown,
-                                modifiers: Modifiers::empty(),
+                                // The real modifiers, so this is never mistaken for a mode's bare
+                                // wheel bind.
+                                modifiers: Modifiers::SHIFT,
                             },
                             action: Action::FocusColumnRightUnderMouse,
                             repeat: true,

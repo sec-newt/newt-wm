@@ -463,3 +463,27 @@ fn opening_screenshot_ui_exits_mode() {
     f.niri_state().open_screenshot_ui(false, None);
     assert_eq!(mode(&mut f), None);
 }
+
+#[test]
+fn shift_scroll_in_overview_does_not_end_one_shot_mode() {
+    let config = r#"
+mode "once" {
+    binds {
+        WheelScrollUp { zoom-in; }
+    }
+}
+"#;
+    let mut f = Fixture::with_config(Config::parse_mem(config).unwrap());
+    f.add_output(1, (1920, 1080));
+    f.niri_move_pointer_to_output(1);
+    f.niri_state().do_action(Action::ToggleOverview, false);
+    f.niri_complete_animations();
+    enter(&mut f, "once");
+
+    // Shift+scroll in the overview is the built-in column scrolling, not the mode's bare bind.
+    f.press_key(evdev::LEFT_SHIFT);
+    f.wheel_up();
+    f.release_key(evdev::LEFT_SHIFT);
+    assert_eq!(mode(&mut f).as_deref(), Some("once"));
+    assert_eq!(zoom(&mut f), 1.0);
+}
