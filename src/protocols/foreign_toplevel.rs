@@ -123,8 +123,15 @@ pub fn refresh(state: &mut State) {
     // the previous window and only then activate the newly focused window.
     let mut focused = None;
     let layout = &state.niri.layout;
+    // A window that starts hidden (open-minimized, open-in-scratchpad) was never on an output.
+    // Report it on the active output so that per-output taskbars still list it.
+    let fallback_output = layout.active_output().cloned();
     layout.with_windows(|mapped, output, _, _| {
         let presence = Presence::of(layout, &mapped.window);
+        let output = match output {
+            None if presence.is_hidden() => fallback_output.as_ref(),
+            output => output,
+        };
         let toplevel = mapped.toplevel();
         let wl_surface = toplevel.wl_surface();
         with_toplevel_role_and_current(toplevel, |role, cur| {

@@ -42,8 +42,7 @@ pub fn is_modifier_keysym(sym: Keysym) -> bool {
             | Keysym::ISO_Next_Group
             | Keysym::ISO_Prev_Group
             | Keysym::ISO_Level2_Latch
-            | Keysym::ISO_Group_Shift
-            | Keysym::Mode_switch
+            | Keysym::ISO_Group_Shift // also Mode_switch: same keysym
     )
 }
 

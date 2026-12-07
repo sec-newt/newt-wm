@@ -2235,7 +2235,18 @@ impl State {
             },
         );
 
-        self.niri.layout.with_windows(|mapped, _, _, _| {
+        let layout = &self.niri.layout;
+        layout.with_windows(|mapped, _, _, _| {
+            // Minimized and scratchpad-hidden windows are not rendered, so a cast of one would
+            // only show its last frame. Leave them out of the portal's window picker.
+            if layout.is_minimized(&mapped.window)
+                || layout
+                    .scratchpad_of(&mapped.window)
+                    .is_some_and(|(_, hidden)| hidden)
+            {
+                return;
+            }
+
             let id = mapped.id().get();
             let props = with_toplevel_role(mapped.toplevel(), |role| {
                 gnome_shell_introspect::WindowProperties {
