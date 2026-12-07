@@ -1733,6 +1733,8 @@ impl State {
             self.niri.window_mru_ui.update_binds();
         }
 
+        self.refresh_mode_after_reload();
+
         if recent_windows_changed {
             self.niri.window_mru_ui.update_config();
         }

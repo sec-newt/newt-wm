@@ -1701,6 +1701,14 @@ pub enum Event {
         /// The new state of the overview.
         is_open: bool,
     },
+    /// The active keybinding mode changed.
+    ///
+    /// You will always receive this event when connecting to the event stream, indicating the
+    /// current mode.
+    ModeChanged {
+        /// Name of the active mode, or `None` if no mode is on.
+        mode: Option<String>,
+    },
     /// The configuration was reloaded.
     ///
     /// You will always receive this event when connecting to the event stream, indicating the last

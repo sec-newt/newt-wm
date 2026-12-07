@@ -401,6 +401,10 @@ pub struct Options {
     pub dim_inactive_toggled: bool,
     /// Runtime toggle that flips focus-flash from its config state, kept across config reloads.
     pub focus_flash_toggled: bool,
+    /// The active keybinding mode's colour, kept across config reloads.
+    ///
+    /// Replaces the active colour of the focus ring and border.
+    pub mode_color: Option<niri_config::Color>,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -663,6 +667,7 @@ impl Options {
             deactivate_unfocused_windows: config.debug.deactivate_unfocused_windows,
             dim_inactive_toggled: false,
             focus_flash_toggled: false,
+            mode_color: None,
         }
     }
 
@@ -2980,6 +2985,7 @@ impl<W: LayoutElement> Layout<W> {
         let mut options = Options::from_config(config);
         options.dim_inactive_toggled = self.options.dim_inactive_toggled;
         options.focus_flash_toggled = self.options.focus_flash_toggled;
+        options.mode_color = self.options.mode_color;
         self.update_options(options);
     }
 
@@ -3002,6 +3008,17 @@ impl<W: LayoutElement> Layout<W> {
 
         let mut options = Options::clone(&self.options);
         options.focus_flash_toggled = toggled;
+        self.update_options(options);
+    }
+
+    /// Sets the active keybinding mode's colour, and pushes it to all tiles.
+    pub fn set_mode_color(&mut self, color: Option<niri_config::Color>) {
+        if self.options.mode_color == color {
+            return;
+        }
+
+        let mut options = Options::clone(&self.options);
+        options.mode_color = color;
         self.update_options(options);
     }
 

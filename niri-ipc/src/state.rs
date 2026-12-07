@@ -44,6 +44,9 @@ pub struct EventStreamState {
     /// State of the overview.
     pub overview: OverviewState,
 
+    /// State of the keybinding modes.
+    pub mode: ModeState,
+
     /// State of the config.
     pub config: ConfigState,
 
@@ -79,6 +82,13 @@ pub struct OverviewState {
     pub is_open: bool,
 }
 
+/// The keybinding mode state communicated over the event stream.
+#[derive(Debug, Default)]
+pub struct ModeState {
+    /// Name of the active mode, if any.
+    pub mode: Option<String>,
+}
+
 /// The config state communicated over the event stream.
 #[derive(Debug, Default)]
 pub struct ConfigState {
@@ -100,6 +110,7 @@ impl EventStreamStatePart for EventStreamState {
         events.extend(self.windows.replicate());
         events.extend(self.keyboard_layouts.replicate());
         events.extend(self.overview.replicate());
+        events.extend(self.mode.replicate());
         events.extend(self.config.replicate());
         events.extend(self.casts.replicate());
         events
@@ -110,6 +121,7 @@ impl EventStreamStatePart for EventStreamState {
         let event = self.windows.apply(event)?;
         let event = self.keyboard_layouts.apply(event)?;
         let event = self.overview.apply(event)?;
+        let event = self.mode.apply(event)?;
         let event = self.config.apply(event)?;
         let event = self.casts.apply(event)?;
         Some(event)
@@ -280,6 +292,24 @@ impl EventStreamStatePart for OverviewState {
     }
 }
 
+impl EventStreamStatePart for ModeState {
+    fn replicate(&self) -> Vec<Event> {
+        vec![Event::ModeChanged {
+            mode: self.mode.clone(),
+        }]
+    }
+
+    fn apply(&mut self, event: Event) -> Option<Event> {
+        match event {
+            Event::ModeChanged { mode } => {
+                self.mode = mode;
+            }
+            event => return Some(event),
+        }
+        None
+    }
+}
+
 impl EventStreamStatePart for ConfigState {
     fn replicate(&self) -> Vec<Event> {
         vec![Event::ConfigLoaded {
@@ -319,5 +349,32 @@ impl EventStreamStatePart for CastsState {
             event => return Some(event),
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mode_changed_event_replicates() {
+        let mut state = ModeState::default();
+        assert!(state
+            .apply(Event::ModeChanged {
+                mode: Some("win".to_owned()),
+            })
+            .is_none());
+        let events = state.replicate();
+        assert!(matches!(
+            events.as_slice(),
+            [Event::ModeChanged { mode: Some(m) }] if m == "win"
+        ));
+
+        state.apply(Event::ModeChanged { mode: None });
+        let events = state.replicate();
+        assert!(matches!(
+            events.as_slice(),
+            [Event::ModeChanged { mode: None }]
+        ));
     }
 }

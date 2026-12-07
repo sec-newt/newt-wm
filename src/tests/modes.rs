@@ -279,3 +279,94 @@ fn mode_only_wheel_bind_works_while_mode_is_on_and_stops_after() {
     f.wheel_up();
     assert_eq!(zoom(&mut f), 2.0);
 }
+
+fn green() -> niri_config::Color {
+    niri_config::Color::from_rgba8_unpremul(0x39, 0xff, 0x5a, 0xff)
+}
+
+/// The focus ring and border active colours of the focused window's tile.
+fn active_colors(f: &mut Fixture) -> (niri_config::Color, niri_config::Color) {
+    let id = focused_id(f);
+    f.niri()
+        .layout
+        .workspaces()
+        .flat_map(|(_, _, ws)| ws.tiles())
+        .find(|tile| tile.window().id() == id)
+        .map(|tile| (tile.focus_ring_active_color(), tile.border_active_color()))
+        .unwrap()
+}
+
+fn normal_color() -> niri_config::Color {
+    niri_config::FocusRing::default().active_color
+}
+
+#[test]
+fn mode_color_applies_and_restores() {
+    let (mut f, _) = set_up("");
+    assert_eq!(active_colors(&mut f).0, normal_color());
+
+    enter(&mut f, "win");
+    assert_eq!(active_colors(&mut f), (green(), green()));
+
+    f.niri_state().do_action(Action::ExitMode {}, false);
+    assert_eq!(active_colors(&mut f).0, normal_color());
+}
+
+#[test]
+fn mode_without_color_keeps_ring() {
+    let (mut f, _) = set_up("");
+    enter(&mut f, "one");
+    assert_eq!(active_colors(&mut f).0, normal_color());
+}
+
+#[test]
+fn reload_without_active_mode_exits_it() {
+    let (mut f, _) = set_up("");
+    enter(&mut f, "win");
+    assert_eq!(active_colors(&mut f).0, green());
+
+    let config = Config::parse_mem("mode \"other\" {\n binds {\n T { spawn \"true\"; }\n }\n}")
+        .unwrap();
+    f.niri_state().reload_config(Ok(config));
+    assert_eq!(mode(&mut f), None);
+    assert_eq!(active_colors(&mut f).0, normal_color());
+}
+
+#[test]
+fn reload_with_recoloured_mode_applies_new_colour() {
+    let (mut f, _) = set_up("");
+    enter(&mut f, "win");
+
+    let config = Config::parse_mem(
+        "mode \"win\" {\n sticky\n color \"#ff2bd6\"\n binds {\n Left { focus-column-left; }\n }\n}",
+    )
+    .unwrap();
+    f.niri_state().reload_config(Ok(config));
+    assert_eq!(mode(&mut f).as_deref(), Some("win"));
+    let pink = niri_config::Color::from_rgba8_unpremul(0xff, 0x2b, 0xd6, 0xff);
+    assert_eq!(active_colors(&mut f).0, pink);
+}
+
+#[test]
+fn mode_color_survives_unrelated_reload() {
+    let (mut f, _) = set_up("");
+    enter(&mut f, "win");
+
+    f.niri_state().reload_config(Ok(config("")));
+    assert_eq!(mode(&mut f).as_deref(), Some("win"));
+    assert_eq!(active_colors(&mut f), (green(), green()));
+}
+
+#[test]
+fn reload_keeps_mode_pointer_binds_live() {
+    let (mut f, _) = set_up("");
+    f.niri_move_pointer_to_output(1);
+    enter(&mut f, "win");
+
+    // A reload that changes the binds recomputes which scrolls are live.
+    f.niri_state()
+        .reload_config(Ok(config("mode \"extra\" {\n binds {\n T { spawn \"true\"; }\n }\n}")));
+    assert_eq!(mode(&mut f).as_deref(), Some("win"));
+    f.wheel_up();
+    assert_eq!(zoom(&mut f), 2.0);
+}

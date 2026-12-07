@@ -54,12 +54,40 @@ impl State {
             name: name.to_owned(),
         });
         self.update_mods_with_binds();
+        self.apply_mode_visuals();
     }
 
     /// Turns the active mode off. Does nothing if no mode is on.
     pub fn exit_mode(&mut self) {
         self.niri.active_mode = None;
         self.update_mods_with_binds();
+        self.apply_mode_visuals();
+    }
+
+    /// Re-applies the active mode after a config reload.
+    ///
+    /// Exits the mode if the new config no longer has it, otherwise picks up its new colour.
+    pub fn refresh_mode_after_reload(&mut self) {
+        let Some(active) = &self.niri.active_mode else {
+            return;
+        };
+        let exists = self.niri.config.borrow().find_mode(&active.name).is_some();
+        if exists {
+            self.apply_mode_visuals();
+        } else {
+            self.exit_mode();
+        }
+    }
+
+    /// Pushes the active mode's colour to the layout, updates IPC and queues a redraw.
+    fn apply_mode_visuals(&mut self) {
+        let color = self.niri.active_mode.as_ref().and_then(|active| {
+            let config = self.niri.config.borrow();
+            config.find_mode(&active.name).and_then(|mode| mode.color)
+        });
+        self.niri.layout.set_mode_color(color);
+        self.ipc_refresh_mode();
+        self.niri.queue_redraw_all();
     }
 
     /// Recomputes which modifier sets have live mouse, wheel and touchpad-scroll binds.

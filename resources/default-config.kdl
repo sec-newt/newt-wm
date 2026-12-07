@@ -337,6 +337,24 @@ animations {
     // dim-brightness 0.35
 }
 
+// Keybinding modes: named sets of binds you switch on and off at runtime.
+// Bind something like `Mod+D { enter-mode "window"; }`, then define the mode:
+// See docs/wiki/Configuration:-Modes.md in the newt-wm repository for details.
+/-mode "window" {
+    // Focus ring and active border colour while the mode is on.
+    // color "#39ff5a"
+
+    // Stay on after a bind runs. Without it the mode is one-shot.
+    // sticky
+
+    binds {
+        Left  { focus-column-left; }
+        Right { focus-column-right; }
+        // exit-mode=true leaves the mode after the action runs.
+        "1" exit-mode=true { move-window-to-workspace 1; }
+    }
+}
+
 // Window rules let you adjust behavior for individual windows.
 // Find more information on the wiki:
 // https://niri-wm.github.io/niri/Configuration:-Window-Rules

@@ -806,6 +806,24 @@ impl State {
         server.send_event(event);
     }
 
+    pub fn ipc_refresh_mode(&mut self) {
+        let Some(server) = &self.niri.ipc_server else {
+            return;
+        };
+
+        let mut state = server.event_stream_state.borrow_mut();
+        let state = &mut state.mode;
+        let mode = self.niri.active_mode.as_ref().map(|m| m.name.clone());
+
+        if state.mode == mode {
+            return;
+        }
+
+        let event = Event::ModeChanged { mode };
+        state.apply(event.clone());
+        server.send_event(event);
+    }
+
     pub fn ipc_refresh_casts(&mut self) {
         let Some(server) = &self.niri.ipc_server else {
             return;

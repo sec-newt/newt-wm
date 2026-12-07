@@ -48,6 +48,11 @@ impl FocusRing {
         self.config = config;
     }
 
+    #[cfg(test)]
+    pub fn active_color(&self) -> niri_config::Color {
+        self.config.active_color
+    }
+
     pub fn update_shaders(&mut self) {
         for elem in &mut self.borders {
             elem.damage_all();

@@ -480,6 +480,9 @@ pub fn handle_msg(mut msg: Msg, json: bool) -> anyhow::Result<()> {
                     Event::OverviewOpenedOrClosed { is_open: opened } => {
                         println!("Overview toggled: {opened}");
                     }
+                    Event::ModeChanged { mode } => {
+                        println!("Mode changed: {}", mode.as_deref().unwrap_or("none"));
+                    }
                     Event::ConfigLoaded { failed } => {
                         let status = if failed {
                             "with an error"
