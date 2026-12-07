@@ -78,6 +78,7 @@ use crate::window::ResolvedWindowRules;
 pub mod closing_window;
 pub mod floating;
 pub mod focus_ring;
+pub mod hidden;
 pub mod insert_hint_element;
 pub mod monitor;
 pub mod opening_window;
@@ -366,6 +367,10 @@ pub struct Layout<W: LayoutElement> {
     overview_progress: Option<OverviewProgress>,
     /// Configurable properties of the layout.
     options: Rc<Options>,
+    /// Minimized windows, most recently minimized last.
+    minimized: Vec<hidden::MinimizedTile<W>>,
+    /// Named scratchpads, created on first use.
+    scratchpads: Vec<hidden::Scratchpad<W>>,
 }
 
 #[derive(Debug)]
@@ -405,6 +410,9 @@ pub struct Options {
     ///
     /// Replaces the active colour of the focus ring and border.
     pub mode_color: Option<niri_config::Color>,
+    /// Whether a restored minimized window goes back to the workspace it came from (if that still
+    /// exists) rather than to the active workspace.
+    pub restore_to_original_workspace: bool,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -497,6 +505,7 @@ pub enum ConfigureIntent {
 }
 
 /// Tile that was just removed from the layout.
+#[derive(Debug)]
 pub struct RemovedTile<W: LayoutElement> {
     tile: Tile<W>,
     /// Width of the column the tile was in.
@@ -668,6 +677,7 @@ impl Options {
             dim_inactive_toggled: false,
             focus_flash_toggled: false,
             mode_color: None,
+            restore_to_original_workspace: false,
         }
     }
 
@@ -732,6 +742,8 @@ impl<W: LayoutElement> Layout<W> {
             overview_open: false,
             overview_progress: None,
             options: Rc::new(options),
+            minimized: Vec::new(),
+            scratchpads: Vec::new(),
         }
     }
 
@@ -757,6 +769,8 @@ impl<W: LayoutElement> Layout<W> {
             overview_open: false,
             overview_progress: None,
             options: opts,
+            minimized: Vec::new(),
+            scratchpads: Vec::new(),
         }
     }
 
@@ -966,6 +980,12 @@ impl<W: LayoutElement> Layout<W> {
         let scrolling_height = height.map(SizeChange::from);
         let id = window.id().clone();
 
+        // A hidden window has no place in a workspace to open next to.
+        let target = match target {
+            AddWindowTarget::NextTo(next_to) if self.is_hidden(next_to) => AddWindowTarget::Auto,
+            target => target,
+        };
+
         match &mut self.monitor_set {
             MonitorSet::Normal {
                 monitors,
@@ -1142,6 +1162,25 @@ impl<W: LayoutElement> Layout<W> {
         window: &W::Id,
         transaction: Transaction,
     ) -> Option<RemovedTile<W>> {
+        if let Some(removed) = self.take_hidden(window) {
+            return Some(removed);
+        }
+
+        let removed = self.remove_window_from_workspaces(window, transaction);
+        if removed.is_some() {
+            self.forget_shown(window);
+        }
+        removed
+    }
+
+    /// Removes a window from its workspace or from the interactive move.
+    ///
+    /// Unlike `remove_window()`, this leaves hidden windows and scratchpad membership alone.
+    fn remove_window_from_workspaces(
+        &mut self,
+        window: &W::Id,
+        transaction: Transaction,
+    ) -> Option<RemovedTile<W>> {
         if let Some(state) = &self.interactive_move {
             match state {
                 InteractiveMoveState::Starting { window_id, .. } => {
@@ -1253,6 +1292,18 @@ impl<W: LayoutElement> Layout<W> {
                 move_.tile.update_window();
                 return;
             }
+        }
+
+        if self.is_hidden(window) {
+            let tile = self
+                .hidden_tiles_mut()
+                .find(|tile| tile.window().id() == window)
+                .unwrap();
+            if let Some(serial) = serial {
+                tile.window_mut().on_commit(serial);
+            }
+            tile.update_window();
+            return;
         }
 
         match &mut self.monitor_set {
@@ -1416,13 +1467,27 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        None
+        self.hidden_tiles()
+            .map(Tile::window)
+            .find(|win| win.is_wl_surface(wl_surface))
+            .map(|win| (win, None))
     }
 
     pub fn find_window_and_output_mut(
         &mut self,
         wl_surface: &WlSurface,
     ) -> Option<(&mut W, Option<&Output>)> {
+        if self
+            .hidden_tiles()
+            .any(|tile| tile.window().is_wl_surface(wl_surface))
+        {
+            let tile = self
+                .hidden_tiles_mut()
+                .find(|tile| tile.window().is_wl_surface(wl_surface))
+                .unwrap();
+            return Some((tile.window_mut(), None));
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if move_.tile.window().is_wl_surface(wl_surface) {
                 return Some((move_.tile.window_mut(), Some(&move_.output)));
@@ -1468,6 +1533,14 @@ impl<W: LayoutElement> Layout<W> {
                 target.loc.y -= move_.tile.window_loc().y;
                 return target;
             }
+        }
+
+        if let Some(tile) = self
+            .hidden_tiles()
+            .find(|tile| tile.window().id() == window)
+        {
+            // A hidden window isn't on screen; keep its popups within its own geometry.
+            return Rectangle::from_size(tile.window_size());
         }
 
         self.workspaces()
@@ -1517,6 +1590,10 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
+        if self.is_hidden(window) {
+            return false;
+        }
+
         let MonitorSet::Normal { monitors, .. } = &self.monitor_set else {
             return true;
         };
@@ -1540,6 +1617,11 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn activate_window(&mut self, window: &W::Id) {
+        // Activating a minimized window restores it, which also focuses it.
+        if self.restore_window(window) {
+            return;
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             if move_.tile.window().id() == window {
                 return;
@@ -1721,6 +1803,10 @@ impl<W: LayoutElement> Layout<W> {
                 }
             }
         }
+
+        for tile in self.hidden_tiles() {
+            f(tile.window(), None, None, tile.ipc_layout_template());
+        }
     }
 
     pub fn with_windows_mut(&mut self, mut f: impl FnMut(&mut W, Option<&Output>)) {
@@ -1745,6 +1831,10 @@ impl<W: LayoutElement> Layout<W> {
                     }
                 }
             }
+        }
+
+        for tile in self.hidden_tiles_mut() {
+            f(tile.window_mut(), None);
         }
     }
 
@@ -1902,6 +1992,11 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn consume_or_expel_window_left(&mut self, window: Option<&W::Id>) {
+        // Hidden windows are on no workspace.
+        if window.is_some_and(|w| self.is_hidden(w)) {
+            return;
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if window.is_none() || window == Some(move_.tile.window().id()) {
                 return;
@@ -1925,6 +2020,11 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn consume_or_expel_window_right(&mut self, window: Option<&W::Id>) {
+        // Hidden windows are on no workspace.
+        if window.is_some_and(|w| self.is_hidden(w)) {
+            return;
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if window.is_none() || window == Some(move_.tile.window().id()) {
                 return;
@@ -2151,6 +2251,11 @@ impl<W: LayoutElement> Layout<W> {
         idx: usize,
         activate: ActivateWindow,
     ) {
+        // Hidden windows are on no workspace.
+        if window.is_some_and(|w| self.is_hidden(w)) {
+            return;
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if window.is_none() || window == Some(move_.tile.window().id()) {
                 return;
@@ -2275,6 +2380,11 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn center_window(&mut self, id: Option<&W::Id>) {
+        // Hidden windows are on no workspace.
+        if id.is_some_and(|w| self.is_hidden(w)) {
+            return;
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if id.is_none() || id == Some(move_.tile.window().id()) {
                 return;
@@ -2471,6 +2581,21 @@ impl<W: LayoutElement> Layout<W> {
                 }
             }
         }
+
+        let mut window_ids = Vec::new();
+        if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
+            window_ids.push(move_.tile.window().id().clone());
+        }
+        for (_, _, ws) in self.workspaces() {
+            for win in ws.windows() {
+                assert!(
+                    !window_ids.contains(win.id()),
+                    "window id must be unique across the layout"
+                );
+                window_ids.push(win.id().clone());
+            }
+        }
+        self.verify_hidden_invariants(&window_ids);
 
         let mut seen_workspace_id = HashSet::new();
         let mut seen_workspace_name = Vec::<String>::new();
@@ -2849,6 +2974,10 @@ impl<W: LayoutElement> Layout<W> {
             move_.tile.update_shaders();
         }
 
+        for tile in self.hidden_tiles_mut() {
+            tile.update_shaders();
+        }
+
         match &mut self.monitor_set {
             MonitorSet::Normal { monitors, .. } => {
                 for mon in monitors {
@@ -3059,6 +3188,11 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn toggle_window_width(&mut self, window: Option<&W::Id>, forwards: bool) {
+        // Hidden windows are on no workspace.
+        if window.is_some_and(|w| self.is_hidden(w)) {
+            return;
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if window.is_none() || window == Some(move_.tile.window().id()) {
                 return;
@@ -3082,6 +3216,11 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn toggle_window_height(&mut self, window: Option<&W::Id>, forwards: bool) {
+        // Hidden windows are on no workspace.
+        if window.is_some_and(|w| self.is_hidden(w)) {
+            return;
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if window.is_none() || window == Some(move_.tile.window().id()) {
                 return;
@@ -3119,6 +3258,11 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn set_window_width(&mut self, window: Option<&W::Id>, change: SizeChange) {
+        // Hidden windows are on no workspace.
+        if window.is_some_and(|w| self.is_hidden(w)) {
+            return;
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if window.is_none() || window == Some(move_.tile.window().id()) {
                 return;
@@ -3142,6 +3286,11 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn set_window_height(&mut self, window: Option<&W::Id>, change: SizeChange) {
+        // Hidden windows are on no workspace.
+        if window.is_some_and(|w| self.is_hidden(w)) {
+            return;
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if window.is_none() || window == Some(move_.tile.window().id()) {
                 return;
@@ -3165,6 +3314,11 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn reset_window_height(&mut self, window: Option<&W::Id>) {
+        // Hidden windows are on no workspace.
+        if window.is_some_and(|w| self.is_hidden(w)) {
+            return;
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if window.is_none() || window == Some(move_.tile.window().id()) {
                 return;
@@ -3195,6 +3349,11 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn toggle_window_floating(&mut self, window: Option<&W::Id>) {
+        // Hidden windows are on no workspace.
+        if window.is_some_and(|w| self.is_hidden(w)) {
+            return;
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if window.is_none() || window == Some(move_.tile.window().id()) {
                 move_.is_floating = !move_.is_floating;
@@ -3258,6 +3417,11 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn set_window_floating(&mut self, window: Option<&W::Id>, floating: bool) {
+        // Hidden windows are on no workspace.
+        if window.is_some_and(|w| self.is_hidden(w)) {
+            return;
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if window.is_none() || window == Some(move_.tile.window().id()) {
                 if move_.is_floating != floating {
@@ -3311,6 +3475,11 @@ impl<W: LayoutElement> Layout<W> {
         y: PositionChange,
         animate: bool,
     ) {
+        // Hidden windows are on no workspace.
+        if id.is_some_and(|w| self.is_hidden(w)) {
+            return;
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if id.is_none() || id == Some(move_.tile.window().id()) {
                 return;
@@ -3352,6 +3521,11 @@ impl<W: LayoutElement> Layout<W> {
         target_ws_idx: Option<usize>,
         activate: ActivateWindow,
     ) {
+        // Hidden windows are on no workspace.
+        if window.is_some_and(|w| self.is_hidden(w)) {
+            return;
+        }
+
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if window.is_none() || window == Some(move_.tile.window().id()) {
                 return;
@@ -4030,7 +4204,9 @@ impl<W: LayoutElement> Layout<W> {
                     width,
                     is_full_width,
                     is_floating,
-                } = self.remove_window(window, Transaction::new()).unwrap();
+                } = self
+                    .remove_window_from_workspaces(window, Transaction::new())
+                    .unwrap();
 
                 tile.stop_move_animations();
                 tile.interactive_move_offset = Point::from((0., 0.));
@@ -5000,6 +5176,13 @@ impl<W: LayoutElement> Layout<W> {
                 }
             }
         }
+
+        for tile in self.hidden_tiles_mut() {
+            let win = tile.window_mut();
+            win.set_activated(false);
+            win.send_pending_configure();
+            win.refresh();
+        }
     }
 
     pub fn workspaces(
@@ -5074,7 +5257,9 @@ impl<W: LayoutElement> Layout<W> {
             .workspaces()
             .flat_map(|(mon, _, ws)| ws.windows().map(move |win| (mon, win)));
 
-        moving_window.chain(rest)
+        let hidden = self.hidden_tiles().map(|tile| (None, tile.window()));
+
+        moving_window.chain(rest).chain(hidden)
     }
 
     pub fn has_window(&self, window: &W::Id) -> bool {
