@@ -431,6 +431,7 @@ impl Mapped {
         RenderSnapshot {
             contents,
             contents_with_blocked_out_bg: None,
+            contents_without_display_aids: None,
             blocked_out_contents,
             block_out_from: self.rules().block_out_from,
             size,
@@ -548,6 +549,7 @@ impl Mapped {
                 renderer,
                 target: RenderTarget::Screencast,
                 xray: None,
+                display_aids: false,
             },
             location,
             scale,

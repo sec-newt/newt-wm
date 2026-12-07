@@ -40,6 +40,7 @@ pub mod layout;
 pub mod misc;
 pub mod output;
 pub mod recent_windows;
+pub mod screen_filter;
 pub mod utils;
 pub mod window_rule;
 pub mod workspace;
@@ -58,6 +59,7 @@ pub use crate::misc::*;
 pub use crate::output::{Output, OutputName, Outputs, Position, Vrr};
 use crate::recent_windows::RecentWindowsPart;
 pub use crate::recent_windows::{MruDirection, MruFilter, MruPreviews, MruScope, RecentWindows};
+pub use crate::screen_filter::ScreenFilter;
 pub use crate::utils::FloatOrInt;
 use crate::utils::{Flag, MergeWith as _};
 pub use crate::window_rule::{
@@ -85,6 +87,7 @@ pub struct Config {
     pub blur: Blur,
     pub gestures: Gestures,
     pub zoom: Zoom,
+    pub screen_filter: ScreenFilter,
     pub overview: Overview,
     pub environment: Environment,
     pub xwayland_satellite: XwaylandSatellite,
@@ -203,6 +206,7 @@ where
                 "blur" => m_merge!(blur),
                 "gestures" => m_merge!(gestures),
                 "zoom" => m_merge!(zoom),
+                "screen-filter" => m_merge!(screen_filter),
                 "overview" => m_merge!(overview),
                 "xwayland-satellite" => m_merge!(xwayland_satellite),
                 "switch-events" => m_merge!(switch_events),
@@ -639,7 +643,107 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::animations::{Curve, Kind};
+    use crate::animations::{Curve, EasingParams, Kind};
+
+    #[test]
+    fn parse_dim_inactive() {
+        let cfg = Config::parse_mem("layout {\n dim-inactive { strength 0.4; }\n}").unwrap();
+        assert_eq!(
+            cfg.layout.dim_inactive,
+            DimInactive {
+                off: false,
+                strength: 0.4
+            }
+        );
+        assert_eq!(
+            Config::parse_mem("").unwrap().layout.dim_inactive,
+            DimInactive {
+                off: false,
+                strength: 0.3
+            }
+        );
+        assert!(
+            Config::parse_mem("layout {\n dim-inactive { off; }\n}")
+                .unwrap()
+                .layout
+                .dim_inactive
+                .off
+        );
+        assert!(Config::parse_mem("layout {\n dim-inactive { strength 1.5; }\n}").is_err());
+        Config::parse_mem("binds {\n Mod+D { toggle-dim-inactive; }\n}").unwrap();
+    }
+
+    #[test]
+    fn parse_focus_flash() {
+        let cfg = Config::parse_mem("layout {\n focus-flash { off; }\n}").unwrap();
+        assert!(cfg.layout.focus_flash.off);
+        assert!(!Config::parse_mem("").unwrap().layout.focus_flash.off);
+
+        assert_eq!(
+            Config::parse_mem("").unwrap().layout.focus_flash,
+            FocusFlash {
+                off: false,
+                color: Color::new_unpremul(0., 240. / 255., 1., 0.35),
+            }
+        );
+        let cfg = Config::parse_mem("layout {\n focus-flash { color \"#ff000080\"; }\n}").unwrap();
+        assert_eq!(
+            cfg.layout.focus_flash,
+            FocusFlash {
+                off: false,
+                color: Color::from_rgba8_unpremul(255, 0, 0, 128),
+            }
+        );
+
+        let cfg = Config::parse_mem(
+            "animations {\n focus-flash { duration-ms 500; curve \"linear\"; }\n}",
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.animations.focus_flash.0.kind,
+            Kind::Easing(EasingParams {
+                duration_ms: 500,
+                curve: Curve::Linear,
+            })
+        );
+        assert_eq!(
+            Config::parse_mem("").unwrap().animations.focus_flash.0,
+            Animation {
+                off: false,
+                kind: Kind::Easing(EasingParams {
+                    duration_ms: 300,
+                    curve: Curve::EaseOutCubic,
+                }),
+            }
+        );
+
+        Config::parse_mem("binds {\n Mod+F { toggle-focus-flash; }\n}").unwrap();
+    }
+
+    #[test]
+    fn parse_screen_filter() {
+        let cfg = Config::parse_mem("screen-filter { invert; dim-brightness 0.5; }").unwrap();
+        assert!(cfg.screen_filter.invert);
+        assert_eq!(cfg.screen_filter.dim_brightness, 0.5);
+        let cfg = Config::parse_mem("").unwrap();
+        assert_eq!(
+            cfg.screen_filter,
+            ScreenFilter {
+                invert: false,
+                dim_brightness: 0.35
+            }
+        );
+        assert!(Config::parse_mem("screen-filter { dim-brightness 1.5; }").is_err());
+        for action in [
+            "toggle-invert",
+            "toggle-screen-dim",
+            "screen-dim-on",
+            "screen-dim-off",
+        ] {
+            Config::parse_mem(&format!("binds {{\n Mod+I {{ {action}; }}\n}}"))
+                .unwrap_or_else(|e| panic!("{action}: {e:?}"));
+        }
+    }
 
     #[test]
     fn parse_zoom_section() {
@@ -721,6 +825,40 @@ mod tests {
     #[test]
     fn can_create_default_config() {
         let _ = Config::load_default();
+    }
+
+    #[test]
+    fn default_config_visuals_binds_parse_when_uncommented() {
+        let lines = [
+            ("Mod+Alt+I { toggle-invert; }", Action::ToggleInvert),
+            (
+                "Mod+Alt+Shift+I { toggle-screen-dim; }",
+                Action::ToggleScreenDim,
+            ),
+            (
+                "Mod+Alt+D { toggle-dim-inactive; }",
+                Action::ToggleDimInactive,
+            ),
+            (
+                "Mod+Alt+F { toggle-focus-flash; }",
+                Action::ToggleFocusFlash,
+            ),
+        ];
+
+        let mut text = include_str!("../../resources/default-config.kdl").to_owned();
+        for (line, _) in &lines {
+            let commented = format!("// {line}");
+            assert_eq!(text.matches(&commented).count(), 1, "{commented}");
+            text = text.replace(&commented, line);
+        }
+
+        // Duplicate keys in one binds block fail to parse.
+        let config = Config::parse_mem(&text).unwrap();
+        for (line, action) in lines {
+            let key: Key = line.split_whitespace().next().unwrap().parse().unwrap();
+            let bind = config.binds.0.iter().find(|bind| bind.key == key).unwrap();
+            assert_eq!(bind.action, action, "{line}");
+        }
     }
 
     #[test]
@@ -1495,6 +1633,19 @@ mod tests {
                         },
                     ),
                 },
+                dim_inactive: DimInactive {
+                    off: false,
+                    strength: 0.3,
+                },
+                focus_flash: FocusFlash {
+                    off: false,
+                    color: Color {
+                        r: 0.0,
+                        g: 0.9411765,
+                        b: 1.0,
+                        a: 0.35,
+                    },
+                },
                 preset_column_widths: [
                     Proportion(
                         0.25,
@@ -1733,6 +1884,17 @@ mod tests {
                         ),
                     },
                 ),
+                focus_flash: FocusFlashAnim(
+                    Animation {
+                        off: false,
+                        kind: Easing(
+                            EasingParams {
+                                duration_ms: 300,
+                                curve: EaseOutCubic,
+                            },
+                        ),
+                    },
+                ),
             },
             blur: Blur {
                 off: false,
@@ -1763,6 +1925,10 @@ mod tests {
             zoom: Zoom {
                 step: 1.0,
                 max: 10.0,
+            },
+            screen_filter: ScreenFilter {
+                invert: false,
+                dim_brightness: 0.35,
             },
             overview: Overview {
                 zoom: 0.5,

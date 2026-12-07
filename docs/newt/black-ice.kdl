@@ -1,0 +1,43 @@
+// Black ICE: a config fragment that reproduces a neon Hyprland look with niri options.
+// Copy the parts you want into your config, or include this file.
+
+layout {
+    focus-ring {
+        width 6
+
+        // The original look uses a 5-stop gradient; niri gradients have 2 stops.
+        active-gradient from="#39ff5a" to="#ff2bd6" angle=135
+        inactive-gradient from="#1b2a44" to="#135059" angle=135
+    }
+
+    shadow {
+        on
+        softness 18
+        spread 0
+        offset x=0 y=0
+        color "#00f0ff40"
+        inactive-color "#00000099"
+    }
+
+    // On by default; shown for tuning.
+    dim-inactive {
+        strength 0.3
+    }
+
+    // On by default; shown for tuning.
+    focus-flash {
+        color "#00f0ff59"
+    }
+}
+
+// Nearly square, clipped corners on every window.
+window-rule {
+    geometry-corner-radius 2
+    clip-to-geometry true
+}
+
+prefer-no-csd
+
+// binds {
+//     Mod+Alt+I { toggle-invert; }
+// }

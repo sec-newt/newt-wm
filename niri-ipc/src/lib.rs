@@ -920,6 +920,18 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg())]
         level: f64,
     },
+    /// Toggle inverting the colors of the whole screen.
+    ToggleInvert {},
+    /// Toggle dimming the whole screen.
+    ToggleScreenDim {},
+    /// Dim the whole screen.
+    ScreenDimOn {},
+    /// Stop dimming the whole screen.
+    ScreenDimOff {},
+    /// Toggle dimming the windows that don't have focus.
+    ToggleDimInactive {},
+    /// Toggle the brief flash on the window that receives keyboard focus.
+    ToggleFocusFlash {},
     /// Toggle (open/close) the Overview.
     ToggleOverview {},
     /// Open the Overview.

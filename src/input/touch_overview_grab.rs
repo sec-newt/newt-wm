@@ -63,7 +63,8 @@ impl TouchOverviewGrab {
         let layout = &mut state.niri.layout;
         match self.gesture {
             GestureState::Recognizing => {
-                // Tap to activate.
+                // Tap to activate. The user is already pointing at what this focuses.
+                state.niri.focus_change_from_pointer = true;
                 layout.focus_output(&self.output);
 
                 // Activate the workspace if necessary.

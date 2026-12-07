@@ -397,6 +397,10 @@ pub struct Options {
     pub disable_resize_throttling: bool,
     pub disable_transactions: bool,
     pub deactivate_unfocused_windows: bool,
+    /// Runtime toggle that flips dim-inactive from its config state, kept across config reloads.
+    pub dim_inactive_toggled: bool,
+    /// Runtime toggle that flips focus-flash from its config state, kept across config reloads.
+    pub focus_flash_toggled: bool,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -657,7 +661,26 @@ impl Options {
             disable_resize_throttling: config.debug.disable_resize_throttling,
             disable_transactions: config.debug.disable_transactions,
             deactivate_unfocused_windows: config.debug.deactivate_unfocused_windows,
+            dim_inactive_toggled: false,
+            focus_flash_toggled: false,
         }
+    }
+
+    /// The dim-inactive config with the runtime toggle applied.
+    ///
+    /// The toggle always flips what's on screen: it turns the effect on when the config has it
+    /// off, and off when the config has it on.
+    pub fn effective_dim_inactive(&self) -> niri_config::DimInactive {
+        let mut cfg = self.layout.dim_inactive;
+        cfg.off ^= self.dim_inactive_toggled;
+        cfg
+    }
+
+    /// The focus-flash config with the runtime toggle applied (see `effective_dim_inactive`).
+    pub fn effective_focus_flash(&self) -> niri_config::FocusFlash {
+        let mut cfg = self.layout.focus_flash;
+        cfg.off ^= self.focus_flash_toggled;
+        cfg
     }
 
     fn with_merged_layout(mut self, part: Option<&niri_config::LayoutPart>) -> Self {
@@ -2954,7 +2977,32 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        self.update_options(Options::from_config(config));
+        let mut options = Options::from_config(config);
+        options.dim_inactive_toggled = self.options.dim_inactive_toggled;
+        options.focus_flash_toggled = self.options.focus_flash_toggled;
+        self.update_options(options);
+    }
+
+    /// Sets the runtime toggle that flips dim-inactive, and pushes it to all tiles.
+    pub fn set_dim_inactive_toggled(&mut self, toggled: bool) {
+        if self.options.dim_inactive_toggled == toggled {
+            return;
+        }
+
+        let mut options = Options::clone(&self.options);
+        options.dim_inactive_toggled = toggled;
+        self.update_options(options);
+    }
+
+    /// Sets the runtime toggle that flips focus-flash, and pushes it to all tiles.
+    pub fn set_focus_flash_toggled(&mut self, toggled: bool) {
+        if self.options.focus_flash_toggled == toggled {
+            return;
+        }
+
+        let mut options = Options::clone(&self.options);
+        options.focus_flash_toggled = toggled;
+        self.update_options(options);
     }
 
     fn update_options(&mut self, options: Options) {
@@ -4645,6 +4693,22 @@ impl<W: LayoutElement> Layout<W> {
 
         for ws in self.workspaces_mut() {
             if ws.start_open_animation(window) {
+                return;
+            }
+        }
+    }
+
+    /// Flashes the tile of `window` to show that it received keyboard focus.
+    pub fn start_focus_flash_for_window(&mut self, window: &W::Id) {
+        if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
+            if move_.tile.window().id() == window {
+                move_.tile.start_focus_flash();
+                return;
+            }
+        }
+
+        for ws in self.workspaces_mut() {
+            if ws.start_focus_flash(window) {
                 return;
             }
         }

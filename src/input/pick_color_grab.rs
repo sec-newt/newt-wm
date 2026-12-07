@@ -54,6 +54,7 @@ impl PickColorGrab {
                     // This is an interactive operation so we can render without blocking out.
                     target: RenderTarget::Output,
                     xray: None,
+                    display_aids: false,
                 };
                 let elements = data.niri.render_to_vec(ctx, &output, false);
 

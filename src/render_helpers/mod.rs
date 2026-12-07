@@ -58,6 +58,12 @@ pub struct RenderCtx<'a, R> {
     pub renderer: &'a mut R,
     pub target: RenderTarget,
     pub xray: Option<&'a Xray>,
+    /// Whether display-only aids (dim-inactive and focus flash overlays) may be drawn.
+    ///
+    /// True only for rendering what goes on the live display (and snapshots shown only there).
+    /// False for anything that can end up in a saved or captured image, even when `target` is
+    /// `Output`, like the screenshot UI capture.
+    pub display_aids: bool,
 }
 
 impl<'a, R> RenderCtx<'a, R> {
@@ -68,6 +74,7 @@ impl<'a, R> RenderCtx<'a, R> {
             renderer: self.renderer,
             target: self.target,
             xray: self.xray,
+            display_aids: self.display_aids,
         }
     }
 }
@@ -78,6 +85,7 @@ impl<'a, R: AsGlesRenderer> RenderCtx<'a, R> {
             renderer: self.renderer.as_gles_renderer(),
             target: self.target,
             xray: self.xray,
+            display_aids: self.display_aids,
         }
     }
 }

@@ -460,6 +460,21 @@ animations {
 }
 ```
 
+#### `focus-flash`
+
+The fade-out of the [focus flash](./Configuration:-Layout.md#focus-flash), the overlay that briefly highlights a window when it receives keyboard focus.
+The default is an `ease-out-cubic` easing curve with a duration of 300 ms.
+With `animations { off; }`, there is no flash.
+
+```kdl
+animations {
+    focus-flash {
+        duration-ms 300
+        curve "ease-out-cubic"
+    }
+}
+```
+
 ### Synchronized Animations
 
 <sup>Since: 0.1.5</sup>

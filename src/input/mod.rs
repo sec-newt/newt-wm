@@ -654,6 +654,9 @@ impl State {
             return;
         }
 
+        // Whatever this action focuses comes from a bind or IPC, not from where the pointer is.
+        self.niri.focus_change_from_pointer = false;
+
         if let Some(touch) = self.niri.seat.get_touch() {
             touch.cancel(self);
         }
@@ -2251,6 +2254,34 @@ impl State {
             Action::ZoomOut => self.zoom_action(|z, cfg| stepped_zoom(z, ZoomStep::Out, cfg)),
             Action::ZoomReset => self.zoom_action(|_, _| MIN_ZOOM),
             Action::SetZoom(FloatOrInt(level)) => self.zoom_action(|_, cfg| clamp_zoom(level, cfg)),
+            Action::ToggleInvert => {
+                self.niri.screen_filter.invert = !self.niri.screen_filter.invert;
+                self.niri.queue_redraw_all();
+            }
+            Action::ToggleScreenDim => {
+                self.niri.screen_filter.dim = !self.niri.screen_filter.dim;
+                self.niri.queue_redraw_all();
+            }
+            Action::ScreenDimOn => {
+                self.niri.screen_filter.dim = true;
+                self.niri.queue_redraw_all();
+            }
+            Action::ScreenDimOff => {
+                self.niri.screen_filter.dim = false;
+                self.niri.queue_redraw_all();
+            }
+            Action::ToggleDimInactive => {
+                let toggled = !self.niri.visuals_override.dim_inactive_toggled;
+                self.niri.visuals_override.dim_inactive_toggled = toggled;
+                self.niri.layout.set_dim_inactive_toggled(toggled);
+                self.niri.queue_redraw_all();
+            }
+            Action::ToggleFocusFlash => {
+                let toggled = !self.niri.visuals_override.focus_flash_toggled;
+                self.niri.visuals_override.focus_flash_toggled = toggled;
+                self.niri.layout.set_focus_flash_toggled(toggled);
+                self.niri.queue_redraw_all();
+            }
             Action::ToggleOverview => {
                 self.niri.layout.toggle_overview();
                 self.niri.queue_redraw_all();
@@ -2795,6 +2826,7 @@ impl State {
                     if mru_output == output {
                         let id = self.niri.window_mru_ui.pointer_motion(pos_within_output);
                         if id.is_some() {
+                            self.niri.focus_change_from_pointer = true;
                             self.confirm_mru();
                         } else {
                             self.niri.cancel_mru();
@@ -2832,6 +2864,9 @@ impl State {
             // We received an event for the regular pointer, so show it now.
             self.niri.pointer_visibility = PointerVisibility::Visible;
             self.niri.tablet_cursor_location = None;
+
+            // Whatever this click focuses, the user is already pointing at it.
+            self.niri.focus_change_from_pointer = true;
 
             let is_overview_open = self.niri.layout.is_overview_open();
 
@@ -3626,6 +3661,9 @@ impl State {
                 tool.tip_down(serial, event.time_msec());
 
                 if let Some(pos) = self.niri.tablet_cursor_location {
+                    // Whatever this tap focuses, the user is already pointing at it.
+                    self.niri.focus_change_from_pointer = true;
+
                     let under = self.niri.contents_under(pos);
 
                     if self.niri.screenshot_ui.is_open() {
@@ -4101,6 +4139,9 @@ impl State {
         let slot = evt.slot();
 
         let serial = SERIAL_COUNTER.next_serial();
+
+        // Whatever this touch focuses, the user is already pointing at it.
+        self.niri.focus_change_from_pointer = true;
 
         let under = self.niri.contents_under(pos);
 
@@ -4636,6 +4677,11 @@ fn allowed_when_locked(action: &Action) -> bool {
             | Action::ZoomOut
             | Action::ZoomReset
             | Action::SetZoom(_)
+            // The screen filter must stay on the lock screen.
+            | Action::ToggleInvert
+            | Action::ToggleScreenDim
+            | Action::ScreenDimOn
+            | Action::ScreenDimOff
     )
 }
 
@@ -4651,6 +4697,10 @@ fn allowed_during_screenshot(action: &Action) -> bool {
             | Action::ZoomOut
             | Action::ZoomReset
             | Action::SetZoom(_)
+            | Action::ToggleInvert
+            | Action::ToggleScreenDim
+            | Action::ScreenDimOn
+            | Action::ScreenDimOff
             // The screenshot UI can handle these.
             | Action::MoveColumnLeft
             | Action::MoveColumnLeftOrToMonitorLeft
