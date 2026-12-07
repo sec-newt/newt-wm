@@ -2305,6 +2305,37 @@ impl State {
             Action::SetZoom(FloatOrInt(level)) => self.zoom_action(|_, cfg| clamp_zoom(level, cfg)),
             Action::EnterMode(name) => self.enter_mode(&name),
             Action::ExitMode => self.exit_mode(),
+            Action::MinimizeWindow(id) => {
+                let window = match id {
+                    None => self.niri.layout.focus().map(|m| m.window.clone()),
+                    Some(id) => self
+                        .niri
+                        .layout
+                        .windows()
+                        .find(|(_, m)| m.id().get() == id)
+                        .map(|(_, m)| m.window.clone()),
+                };
+                if let Some(window) = window {
+                    self.minimize_window(&window);
+                }
+            }
+            Action::RestoreMinimized => {
+                let window = self.niri.layout.minimized_windows().next();
+                if let Some(window) = window.map(|m| m.window.clone()) {
+                    self.focus_window(&window);
+                }
+            }
+            Action::RestoreWindow(id) => {
+                let window = self
+                    .niri
+                    .layout
+                    .minimized_windows()
+                    .find(|m| m.id().get() == id)
+                    .map(|m| m.window.clone());
+                if let Some(window) = window {
+                    self.focus_window(&window);
+                }
+            }
             Action::ToggleInvert => {
                 self.niri.screen_filter.invert = !self.niri.screen_filter.invert;
                 self.niri.queue_redraw_all();

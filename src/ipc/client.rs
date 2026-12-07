@@ -706,6 +706,10 @@ fn print_window(window: &Window) {
         println!("  Workspace ID: (none)");
     }
 
+    if window.is_minimized {
+        println!("  Minimized: yes");
+    }
+
     let WindowLayout {
         pos_in_scrolling_layout,
         tile_size,

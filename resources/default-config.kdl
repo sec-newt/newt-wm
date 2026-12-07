@@ -509,6 +509,10 @@ binds {
 
     Mod+Page_Down      { focus-workspace-down; }
     Mod+Page_Up        { focus-workspace-up; }
+    // Or use them to minimize and restore windows (replacing the two binds above).
+    // See docs/wiki/Configuration:-Minimize.md in the newt-wm repository for details.
+    // Mod+Page_Down      { minimize-window; }
+    // Mod+Page_Up        { restore-minimized; }
     Mod+U              { focus-workspace-down; }
     Mod+I              { focus-workspace-up; }
     Mod+Ctrl+Page_Down { move-column-to-workspace-down; }

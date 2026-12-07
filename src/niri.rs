@@ -1019,6 +1019,15 @@ impl State {
         self.niri.queue_redraw_all();
     }
 
+    /// Minimizes a window. Focus moves the way it would if the window closed.
+    ///
+    /// Does nothing for a window that is already hidden (minimized or in a hidden scratchpad).
+    pub fn minimize_window(&mut self, window: &Window) {
+        self.niri.layout.minimize_window(Some(window));
+        // FIXME: granular
+        self.niri.queue_redraw_all();
+    }
+
     pub fn confirm_mru(&mut self) {
         if let Some(window) = self.niri.close_mru(MruCloseRequest::Confirm) {
             self.focus_window(&window);

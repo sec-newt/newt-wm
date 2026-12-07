@@ -277,6 +277,13 @@ fn collect_actions(config: &Config) -> Vec<&Action> {
         }
     }
 
+    // Minimize is shown when bound.
+    for action in [&Action::MinimizeWindow(None), &Action::RestoreMinimized] {
+        if binds.iter().any(|bind| bind.action == *action) {
+            actions.push(action);
+        }
+    }
+
     // Screenshot is not as important, can omit if not bound.
     if let Some(bind) = binds
         .iter()
@@ -505,6 +512,9 @@ fn action_name(action: &Action) -> String {
         Action::ScreenDimOff => String::from("Turn Screen Dim Off"),
         Action::ToggleDimInactive => String::from("Toggle Dimming Unfocused Windows"),
         Action::ToggleFocusFlash => String::from("Toggle Focus Flash"),
+        Action::MinimizeWindow(_) => String::from("Minimize Focused Window"),
+        Action::RestoreMinimized => String::from("Restore Last Minimized Window"),
+        Action::RestoreWindow(_) => String::from("Restore Minimized Window"),
         Action::Screenshot(_, _) => String::from("Take a Screenshot"),
         Action::Spawn(args) => format!(
             "Spawn <span face='monospace' bgcolor='#000000'>{}</span>",
@@ -669,6 +679,28 @@ mod tests {
             "binds {\n    Mod+Alt+I { toggle-invert; }\n}",
             Action::ToggleInvert
         ), @" Super + Alt + I : Toggle Screen Invert");
+    }
+
+    #[test]
+    fn bound_minimize_actions_are_listed() {
+        let config = Config::default();
+        let actions = collect_actions(&config);
+        assert!(!actions.contains(&&Action::MinimizeWindow(None)));
+        assert!(!actions.contains(&&Action::RestoreMinimized));
+
+        let binds = "binds {\n    Mod+Page_Down { minimize-window; }\n    Mod+Page_Up { restore-minimized; }\n}";
+        let config = Config::parse_mem(binds).unwrap();
+        let actions = collect_actions(&config);
+        assert!(actions.contains(&&Action::MinimizeWindow(None)));
+        assert!(actions.contains(&&Action::RestoreMinimized));
+        assert_snapshot!(
+            check(binds, Action::MinimizeWindow(None)),
+            @" Super + Page Down : Minimize Focused Window"
+        );
+        assert_snapshot!(
+            check(binds, Action::RestoreMinimized),
+            @" Super + Page Up : Restore Last Minimized Window"
+        );
     }
 
     #[test]

@@ -594,6 +594,14 @@ impl WindowMru {
             }
         }
 
+        // Minimized windows restore onto the active workspace, so they belong to every scope.
+        for mapped in niri.layout.minimized_windows() {
+            let mut thumbnail = Thumbnail::from_mapped(mapped, niri.clock.clone(), config);
+            thumbnail.on_current_output = true;
+            thumbnail.on_current_workspace = true;
+            thumbnails.push(thumbnail);
+        }
+
         thumbnails
             .sort_by(|Thumbnail { timestamp: t1, .. }, Thumbnail { timestamp: t2, .. }| t2.cmp(t1));
 
@@ -608,6 +616,12 @@ impl WindowMru {
 
     pub fn is_empty(&self) -> bool {
         self.thumbnails.is_empty()
+    }
+
+    /// Ids of all thumbnails, in order, ignoring the scope and filter.
+    #[cfg(test)]
+    pub fn thumbnail_ids(&self) -> Vec<MappedId> {
+        self.thumbnails.iter().map(|t| t.id).collect()
     }
 
     #[cfg(test)]

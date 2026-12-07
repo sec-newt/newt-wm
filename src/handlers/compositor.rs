@@ -150,14 +150,25 @@ impl CompositorHandler for State {
                     // moment, that is here.
                     let is_floating = rules.compute_open_floating(toplevel);
 
+                    // A window that opens minimized goes straight into the minimized list and
+                    // never takes focus, whatever open-focused says.
+                    //
+                    // TODO(open-in-scratchpad): open-minimized wins over open-in-scratchpad when
+                    // both match; warn and ignore the scratchpad here.
+                    let open_minimized = rules.open_minimized == Some(true);
+
                     // Figure out if we should activate the window.
-                    let activate = rules.open_focused.map(|focus| {
-                        if focus {
-                            ActivateWindow::Yes
-                        } else {
-                            ActivateWindow::No
-                        }
-                    });
+                    let activate = if open_minimized {
+                        Some(ActivateWindow::No)
+                    } else {
+                        rules.open_focused.map(|focus| {
+                            if focus {
+                                ActivateWindow::Yes
+                            } else {
+                                ActivateWindow::No
+                            }
+                        })
+                    };
                     let activate = activate.unwrap_or_else(|| {
                         // Check the token timestamp again in case the window took a while between
                         // requesting activation and mapping.
@@ -232,6 +243,16 @@ impl CompositorHandler for State {
                         }
                     } else {
                         error!("layout is missing the window that we just added");
+                    }
+
+                    if open_minimized {
+                        // The window was added without focus; now hide it. There's nothing to
+                        // animate.
+                        self.niri.layout.minimize_window(Some(&window));
+                        if let Some(output) = output {
+                            self.niri.queue_redraw(&output);
+                        }
+                        return;
                     }
 
                     if let Some(output) = output {

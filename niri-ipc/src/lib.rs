@@ -930,6 +930,24 @@ pub enum Action {
     },
     /// Turn off the active keybinding mode.
     ExitMode {},
+    /// Minimize a window.
+    ///
+    /// The window is hidden until restored. Focus moves the way it would if the window closed.
+    MinimizeWindow {
+        /// Id of the window to minimize.
+        ///
+        /// If `None`, uses the focused window.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: Option<u64>,
+    },
+    /// Restore the most recently minimized window and focus it.
+    RestoreMinimized {},
+    /// Restore a minimized window by id and focus it.
+    RestoreWindow {
+        /// Id of the window to restore.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: u64,
+    },
     /// Toggle dimming the whole screen.
     ToggleScreenDim {},
     /// Dim the whole screen.
@@ -1356,6 +1374,10 @@ pub struct Window {
     pub is_floating: bool,
     /// Whether this window requests your attention.
     pub is_urgent: bool,
+    /// Whether this window is minimized.
+    ///
+    /// A minimized window is hidden and has no workspace.
+    pub is_minimized: bool,
     /// Position- and size-related properties of the window.
     pub layout: WindowLayout,
     /// Timestamp when the window was most recently focused.

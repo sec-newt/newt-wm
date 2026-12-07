@@ -37,6 +37,7 @@ pub mod gestures;
 pub mod input;
 pub mod layer_rule;
 pub mod layout;
+pub mod minimize;
 pub mod misc;
 pub mod modes;
 pub mod output;
@@ -56,6 +57,7 @@ pub use crate::gestures::Gestures;
 pub use crate::input::{Input, ModKey, ScrollMethod, TrackLayout, WarpMouseToFocusMode, Xkb};
 pub use crate::layer_rule::LayerRule;
 pub use crate::layout::*;
+pub use crate::minimize::Minimize;
 pub use crate::misc::*;
 pub use crate::modes::Mode;
 pub use crate::output::{Output, OutputName, Outputs, Position, Vrr};
@@ -89,6 +91,7 @@ pub struct Config {
     pub blur: Blur,
     pub gestures: Gestures,
     pub zoom: Zoom,
+    pub minimize: Minimize,
     pub screen_filter: ScreenFilter,
     pub overview: Overview,
     pub environment: Environment,
@@ -217,6 +220,7 @@ where
                 "blur" => m_merge!(blur),
                 "gestures" => m_merge!(gestures),
                 "zoom" => m_merge!(zoom),
+                "minimize" => m_merge!(minimize),
                 "screen-filter" => m_merge!(screen_filter),
                 "overview" => m_merge!(overview),
                 "xwayland-satellite" => m_merge!(xwayland_satellite),
@@ -1938,6 +1942,9 @@ mod tests {
                 step: 1.0,
                 max: 10.0,
             },
+            minimize: Minimize {
+                restore_to_original_workspace: false,
+            },
             screen_filter: ScreenFilter {
                 invert: false,
                 dim_brightness: 0.35,
@@ -2070,6 +2077,7 @@ mod tests {
                     open_focused: Some(
                         true,
                     ),
+                    open_minimized: None,
                     min_width: None,
                     min_height: None,
                     max_width: None,

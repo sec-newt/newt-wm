@@ -48,6 +48,7 @@ window-rule {
     open-fullscreen true
     open-floating true
     open-focused false
+    open-minimized true
 
     // Properties that apply continuously.
     draw-border-with-background false
@@ -527,6 +528,22 @@ window-rule {
     match app-id=r#"^org\.keepassxc\.KeePassXC$"# title="^Unlock Database - KeePassXC$"
 
     open-focused true
+}
+```
+
+#### `open-minimized`
+
+Set this to `true` to open the window straight into the [minimized](./Configuration:-Minimize.md) list.
+It never takes focus, whatever `open-focused` says.
+Restore it later with `restore-minimized`, from a taskbar, or with the recent windows switcher.
+
+This is handy for apps that should start in the background, like a mail bridge started with `spawn-at-startup`.
+
+```kdl
+window-rule {
+    match app-id="^mail-bridge$"
+
+    open-minimized true
 }
 ```
 

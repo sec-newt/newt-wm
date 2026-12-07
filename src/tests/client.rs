@@ -373,12 +373,20 @@ impl Window {
         self.xdg_toplevel.unset_maximized();
     }
 
+    pub fn set_minimized(&self) {
+        self.xdg_toplevel.set_minimized();
+    }
+
     pub fn set_parent(&self, parent: Option<&XdgToplevel>) {
         self.xdg_toplevel.set_parent(parent);
     }
 
     pub fn set_title(&self, title: &str) {
         self.xdg_toplevel.set_title(title.to_owned());
+    }
+
+    pub fn set_app_id(&self, app_id: &str) {
+        self.xdg_toplevel.set_app_id(app_id.to_owned());
     }
 
     pub fn recent_configures(&mut self) -> impl Iterator<Item = &Configure> {

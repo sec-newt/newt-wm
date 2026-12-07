@@ -677,7 +677,7 @@ impl Options {
             dim_inactive_toggled: false,
             focus_flash_toggled: false,
             mode_color: None,
-            restore_to_original_workspace: false,
+            restore_to_original_workspace: config.minimize.restore_to_original_workspace,
         }
     }
 

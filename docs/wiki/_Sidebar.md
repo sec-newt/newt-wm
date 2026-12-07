@@ -38,6 +38,7 @@
 * [Zoom](./Configuration:-Zoom.md)
 * [Screen Filter](./Configuration:-Screen-Filter.md)
 * [Recent Windows](./Configuration:-Recent-Windows.md)
+* [Minimize](./Configuration:-Minimize.md)
 * [Debug Options](./Configuration:-Debug-Options.md)
 * [Include](./Configuration:-Include.md)
 

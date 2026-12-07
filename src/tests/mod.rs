@@ -9,6 +9,7 @@ mod animations;
 mod floating;
 mod fullscreen;
 mod layer_shell;
+mod minimize;
 mod modes;
 mod remove_output;
 mod screen_filter;
