@@ -922,6 +922,14 @@ pub enum Action {
     },
     /// Toggle inverting the colors of the whole screen.
     ToggleInvert {},
+    /// Turn on a keybinding mode.
+    EnterMode {
+        /// Name of the mode, as defined by a `mode` node in the config.
+        #[cfg_attr(feature = "clap", arg())]
+        name: String,
+    },
+    /// Turn off the active keybinding mode.
+    ExitMode {},
     /// Toggle dimming the whole screen.
     ToggleScreenDim {},
     /// Dim the whole screen.

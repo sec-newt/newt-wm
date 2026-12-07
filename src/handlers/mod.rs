@@ -462,6 +462,8 @@ impl SessionLockHandler for State {
     }
 
     fn lock(&mut self, confirmation: SessionLocker) {
+        // The lock screen owns the keyboard, and the normal binds must work after unlock.
+        self.exit_mode();
         self.niri.lock(confirmation);
     }
 

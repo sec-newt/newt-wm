@@ -7,8 +7,7 @@ use std::time::Duration;
 use calloop::timer::{TimeoutAction, Timer};
 use input::event::gesture::GestureEventCoordinates as _;
 use niri_config::{
-    Action, Bind, Binds, Config, FloatOrInt, Key, ModKey, Modifiers, MruDirection, SwitchBinds,
-    Trigger,
+    Action, Bind, Config, FloatOrInt, Key, ModKey, Modifiers, MruDirection, SwitchBinds, Trigger,
 };
 use niri_ipc::LayoutSwitchTarget;
 use smithay::backend::input::{
@@ -50,6 +49,7 @@ use self::spatial_movement_grab::SpatialMovementGrab;
 use crate::dbus::freedesktop_a11y::KbMonBlock;
 use crate::layout::scrolling::ScrollDirection;
 use crate::layout::{ActivateWindow, LayoutElement as _};
+use crate::modes::{is_modifier_keysym, ActiveMode};
 use crate::niri::{CastTarget, PointerVisibility, State};
 use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
@@ -510,10 +510,15 @@ impl State {
                     this.niri.screenshot_ui.set_space_down(pressed);
                 }
 
+                let mode_active = this.niri.active_mode.is_some();
                 let res = {
                     let config = this.niri.config.borrow();
-                    let bindings =
-                        make_binds_iter(&config, &mut this.niri.window_mru_ui, modifiers);
+                    let bindings = make_binds_iter(
+                        &config,
+                        &mut this.niri.window_mru_ui,
+                        this.niri.active_mode.as_ref(),
+                        modifiers,
+                    );
 
                     should_intercept_key(
                         &mut this.niri.suppressed_keys,
@@ -527,6 +532,7 @@ impl State {
                         &this.niri.screenshot_ui,
                         this.niri.config.borrow().input.disable_power_key_handling,
                         is_inhibiting_shortcuts,
+                        mode_active,
                     )
                 };
 
@@ -617,19 +623,61 @@ impl State {
     }
 
     pub fn handle_bind(&mut self, bind: Bind) {
+        // Whether this is one of the active mode's own binds (and not a pass-through general bind
+        // or the catchall).
+        let mode_name = self
+            .niri
+            .active_mode
+            .as_ref()
+            .map(|active| active.name.clone());
+        let own_mode_bind = mode_name.as_ref().is_some_and(|name| {
+            self.niri
+                .config
+                .borrow()
+                .find_mode(name)
+                .is_some_and(|mode| mode.binds.iter().any(|b| b.key == bind.key))
+        });
+        let enters_mode = matches!(bind.action, Action::EnterMode(_));
+        let exit_mode = bind.exit_mode;
+
+        if !self.run_bind(bind) || !own_mode_bind || enters_mode {
+            return;
+        }
+
+        // The action may have switched or left the mode already.
+        let Some(active) = &self.niri.active_mode else {
+            return;
+        };
+        if Some(&active.name) != mode_name.as_ref() {
+            return;
+        }
+
+        let sticky = self
+            .niri
+            .config
+            .borrow()
+            .find_mode(&active.name)
+            .is_some_and(|mode| mode.sticky);
+        if exit_mode || !sticky {
+            self.exit_mode();
+        }
+    }
+
+    /// Runs the bind's action, respecting the cooldown. Returns whether the action ran.
+    fn run_bind(&mut self, bind: Bind) -> bool {
         let Some(cooldown) = bind.cooldown else {
             self.do_action(bind.action, bind.allow_when_locked);
-            return;
+            return true;
         };
 
         // Check this first so that it doesn't trigger the cooldown.
         if self.niri.is_locked() && !(bind.allow_when_locked || allowed_when_locked(&bind.action)) {
-            return;
+            return false;
         }
 
         match self.niri.bind_cooldown_timers.entry(bind.key) {
             // The bind is on cooldown.
-            Entry::Occupied(_) => (),
+            Entry::Occupied(_) => false,
             Entry::Vacant(entry) => {
                 let timer = Timer::from_duration(cooldown);
                 let token = self
@@ -645,6 +693,7 @@ impl State {
                 entry.insert(token);
 
                 self.do_action(bind.action, bind.allow_when_locked);
+                true
             }
         }
     }
@@ -2254,6 +2303,8 @@ impl State {
             Action::ZoomOut => self.zoom_action(|z, cfg| stepped_zoom(z, ZoomStep::Out, cfg)),
             Action::ZoomReset => self.zoom_action(|_, _| MIN_ZOOM),
             Action::SetZoom(FloatOrInt(level)) => self.zoom_action(|_, cfg| clamp_zoom(level, cfg)),
+            Action::EnterMode(name) => self.enter_mode(&name),
+            Action::ExitMode => self.exit_mode(),
             Action::ToggleInvert => {
                 self.niri.screen_filter.invert = !self.niri.screen_filter.invert;
                 self.niri.queue_redraw_all();
@@ -2380,6 +2431,9 @@ impl State {
 
                             drop(config);
                             self.niri.queue_redraw_all();
+
+                            // The switcher's binds take over from any mode.
+                            self.exit_mode();
                         }
                     }
                 }
@@ -2851,8 +2905,12 @@ impl State {
                 }
                 .and_then(|trigger| {
                     let config = self.niri.config.borrow();
-                    let bindings =
-                        make_binds_iter(&config, &mut self.niri.window_mru_ui, modifiers);
+                    let bindings = make_binds_iter(
+                        &config,
+                        &mut self.niri.window_mru_ui,
+                        self.niri.active_mode.as_ref(),
+                        modifiers,
+                    );
                     find_configured_bind(bindings, mod_key, trigger, mods)
                 }) {
                     self.niri.suppressed_buttons.insert(button_code);
@@ -3188,6 +3246,7 @@ impl State {
                                 cooldown: None,
                                 allow_when_locked: false,
                                 allow_inhibiting: false,
+                                exit_mode: false,
                                 hotkey_overlay_title: None,
                             });
                             let bind_right = Some(Bind {
@@ -3200,13 +3259,18 @@ impl State {
                                 cooldown: None,
                                 allow_when_locked: false,
                                 allow_inhibiting: false,
+                                exit_mode: false,
                                 hotkey_overlay_title: None,
                             });
                             (bind_left, bind_right)
                         } else {
                             let config = self.niri.config.borrow();
-                            let bindings =
-                                make_binds_iter(&config, &mut self.niri.window_mru_ui, modifiers);
+                            let bindings = make_binds_iter(
+                                &config,
+                                &mut self.niri.window_mru_ui,
+                                self.niri.active_mode.as_ref(),
+                                modifiers,
+                            );
                             let bind_left = find_configured_bind(
                                 bindings.clone(),
                                 mod_key,
@@ -3249,6 +3313,7 @@ impl State {
                             cooldown: Some(Duration::from_millis(50)),
                             allow_when_locked: false,
                             allow_inhibiting: false,
+                            exit_mode: false,
                             hotkey_overlay_title: None,
                         });
                         let bind_down = Some(Bind {
@@ -3261,6 +3326,7 @@ impl State {
                             cooldown: Some(Duration::from_millis(50)),
                             allow_when_locked: false,
                             allow_inhibiting: false,
+                            exit_mode: false,
                             hotkey_overlay_title: None,
                         });
                         (bind_up, bind_down)
@@ -3275,6 +3341,7 @@ impl State {
                             cooldown: Some(Duration::from_millis(50)),
                             allow_when_locked: false,
                             allow_inhibiting: false,
+                            exit_mode: false,
                             hotkey_overlay_title: None,
                         });
                         let bind_down = Some(Bind {
@@ -3287,13 +3354,18 @@ impl State {
                             cooldown: Some(Duration::from_millis(50)),
                             allow_when_locked: false,
                             allow_inhibiting: false,
+                            exit_mode: false,
                             hotkey_overlay_title: None,
                         });
                         (bind_up, bind_down)
                     } else {
                         let config = self.niri.config.borrow();
-                        let bindings =
-                            make_binds_iter(&config, &mut self.niri.window_mru_ui, modifiers);
+                        let bindings = make_binds_iter(
+                            &config,
+                            &mut self.niri.window_mru_ui,
+                            self.niri.active_mode.as_ref(),
+                            modifiers,
+                        );
                         let bind_up = find_configured_bind(
                             bindings.clone(),
                             mod_key,
@@ -3437,8 +3509,12 @@ impl State {
                     .accumulate(horizontal);
                 if ticks != 0 {
                     let config = self.niri.config.borrow();
-                    let bindings =
-                        make_binds_iter(&config, &mut self.niri.window_mru_ui, modifiers);
+                    let bindings = make_binds_iter(
+                        &config,
+                        &mut self.niri.window_mru_ui,
+                        self.niri.active_mode.as_ref(),
+                        modifiers,
+                    );
                     let bind_left = find_configured_bind(
                         bindings.clone(),
                         mod_key,
@@ -3467,8 +3543,12 @@ impl State {
                     .accumulate(vertical);
                 if ticks != 0 {
                     let config = self.niri.config.borrow();
-                    let bindings =
-                        make_binds_iter(&config, &mut self.niri.window_mru_ui, modifiers);
+                    let bindings = make_binds_iter(
+                        &config,
+                        &mut self.niri.window_mru_ui,
+                        self.niri.active_mode.as_ref(),
+                        modifiers,
+                    );
                     let bind_up = find_configured_bind(
                         bindings.clone(),
                         mod_key,
@@ -4398,6 +4478,7 @@ fn should_intercept_key<'a>(
     screenshot_ui: &ScreenshotUi,
     disable_power_key_handling: bool,
     is_inhibiting_shortcuts: bool,
+    mode_active: bool,
 ) -> FilterResult<Option<Bind>> {
     // Actions are only triggered on presses, release of the key
     // shouldn't try to intercept anything unless we have marked
@@ -4414,6 +4495,24 @@ fn should_intercept_key<'a>(
         mods,
         disable_power_key_handling,
     );
+
+    // Catchall: while a mode is on, a key press that matches no bind exits the mode and is
+    // swallowed. A modifier pressed alone is the start of a chord, so it is left alone.
+    if pressed && mode_active && final_bind.is_none() && !is_modifier_keysym(modified) {
+        final_bind = Some(Bind {
+            key: Key {
+                trigger: Trigger::Keysym(raw.unwrap_or(modified)),
+                modifiers: Modifiers::empty(),
+            },
+            action: Action::ExitMode,
+            repeat: false,
+            cooldown: None,
+            allow_when_locked: false,
+            allow_inhibiting: true,
+            exit_mode: false,
+            hotkey_overlay_title: None,
+        });
+    }
 
     // Allow only a subset of compositor actions while the screenshot UI is open, since the user
     // cannot see the screen.
@@ -4442,6 +4541,7 @@ fn should_intercept_key<'a>(
                     // But logically, nothing can inhibit its actions. Only opening it can be
                     // inhibited.
                     allow_inhibiting: false,
+                    exit_mode: false,
                     hotkey_overlay_title: None,
                 });
             }
@@ -4508,6 +4608,7 @@ fn find_bind<'a>(
             // It also makes no sense to inhibit the default power key handling.
             // Hardcoded binds must never be inhibited.
             allow_inhibiting: false,
+            exit_mode: false,
             hotkey_overlay_title: None,
         });
     }
@@ -4761,6 +4862,7 @@ fn hardcoded_overview_bind(raw: Keysym, mods: ModifiersState) -> Option<Bind> {
         cooldown: None,
         allow_when_locked: false,
         allow_inhibiting: false,
+        exit_mode: false,
         hotkey_overlay_title: None,
     })
 }
@@ -5055,9 +5157,17 @@ pub fn apply_libinput_settings(config: &niri_config::Input, device: &mut input::
     }
 }
 
-pub fn mods_with_binds(mod_key: ModKey, binds: &Binds, triggers: &[Trigger]) -> HashSet<Modifiers> {
+/// Modifier sets of the general binds and of every mode's binds that use one of the triggers.
+///
+/// Mode binds count too, so a bare wheel bind inside a mode is seen even with no general one.
+pub fn mods_with_binds(
+    mod_key: ModKey,
+    config: &Config,
+    triggers: &[Trigger],
+) -> HashSet<Modifiers> {
+    let mode_binds = config.modes.iter().flat_map(|mode| &mode.binds);
     let mut rv = HashSet::new();
-    for bind in &binds.0 {
+    for bind in config.binds.0.iter().chain(mode_binds) {
         if !triggers.contains(&bind.key.trigger) {
             continue;
         }
@@ -5074,10 +5184,10 @@ pub fn mods_with_binds(mod_key: ModKey, binds: &Binds, triggers: &[Trigger]) -> 
     rv
 }
 
-pub fn mods_with_mouse_binds(mod_key: ModKey, binds: &Binds) -> HashSet<Modifiers> {
+pub fn mods_with_mouse_binds(mod_key: ModKey, config: &Config) -> HashSet<Modifiers> {
     mods_with_binds(
         mod_key,
-        binds,
+        config,
         &[
             Trigger::MouseLeft,
             Trigger::MouseRight,
@@ -5088,10 +5198,10 @@ pub fn mods_with_mouse_binds(mod_key: ModKey, binds: &Binds) -> HashSet<Modifier
     )
 }
 
-pub fn mods_with_wheel_binds(mod_key: ModKey, binds: &Binds) -> HashSet<Modifiers> {
+pub fn mods_with_wheel_binds(mod_key: ModKey, config: &Config) -> HashSet<Modifiers> {
     mods_with_binds(
         mod_key,
-        binds,
+        config,
         &[
             Trigger::WheelScrollUp,
             Trigger::WheelScrollDown,
@@ -5101,10 +5211,10 @@ pub fn mods_with_wheel_binds(mod_key: ModKey, binds: &Binds) -> HashSet<Modifier
     )
 }
 
-pub fn mods_with_finger_scroll_binds(mod_key: ModKey, binds: &Binds) -> HashSet<Modifiers> {
+pub fn mods_with_finger_scroll_binds(mod_key: ModKey, config: &Config) -> HashSet<Modifiers> {
     mods_with_binds(
         mod_key,
-        binds,
+        config,
         &[
             Trigger::TouchpadScrollUp,
             Trigger::TouchpadScrollDown,
@@ -5142,14 +5252,42 @@ fn grab_allows_hot_corner(grab: &(dyn PointerGrab<State> + 'static)) -> bool {
 /// Returns an iterator over bindings.
 ///
 /// Includes dynamically populated bindings like the MRU UI.
+///
+/// While a mode is on (and the MRU UI is closed) the mode's binds come first. Then come the
+/// general binds that don't use a keysym, unless the mode has `keep-pointer-binds false`.
 fn make_binds_iter<'a>(
     config: &'a Config,
     mru: &'a mut WindowMruUi,
+    active_mode: Option<&ActiveMode>,
     mods: Modifiers,
 ) -> impl Iterator<Item = &'a Bind> + Clone {
-    // Figure out the binds to use depending on whether the MRU is enabled and/or open.
-    let general_binds = (!mru.is_open()).then_some(config.binds.0.iter());
-    let general_binds = general_binds.into_iter().flatten();
+    #[derive(Clone, Copy)]
+    enum General {
+        All,
+        PointerOnly,
+        None,
+    }
+
+    // Figure out the binds to use depending on whether a mode is on and whether the MRU is
+    // enabled and/or open.
+    let mode = if mru.is_open() {
+        None
+    } else {
+        active_mode.and_then(|active| config.find_mode(&active.name))
+    };
+    let mode_binds = mode.into_iter().flat_map(|mode| mode.binds.iter());
+
+    let general = match mode {
+        _ if mru.is_open() => General::None,
+        None => General::All,
+        Some(mode) if mode.keep_pointer_binds => General::PointerOnly,
+        Some(_) => General::None,
+    };
+    let general_binds = config.binds.0.iter().filter(move |bind| match general {
+        General::All => true,
+        General::PointerOnly => !matches!(bind.key.trigger, Trigger::Keysym(_)),
+        General::None => false,
+    });
 
     let mru_binds =
         (config.recent_windows.on || mru.is_open()).then_some(config.recent_windows.binds.iter());
@@ -5158,13 +5296,18 @@ fn make_binds_iter<'a>(
     let mru_open_binds = mru.is_open().then(|| mru.opened_bindings(mods));
     let mru_open_binds = mru_open_binds.into_iter().flatten();
 
-    // General binds take precedence over the MRU binds.
-    general_binds.chain(mru_binds).chain(mru_open_binds)
+    // Mode binds take precedence over general binds, which take precedence over the MRU binds.
+    mode_binds
+        .chain(general_binds)
+        .chain(mru_binds)
+        .chain(mru_open_binds)
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+
+    use niri_config::Binds;
 
     use super::*;
     use crate::animation::Clock;
@@ -5198,6 +5341,7 @@ mod tests {
             cooldown: None,
             allow_when_locked: false,
             allow_inhibiting: true,
+            exit_mode: false,
             hotkey_overlay_title: None,
         }]);
 
@@ -5225,6 +5369,7 @@ mod tests {
                 &screenshot_ui,
                 disable_power_key_handling,
                 is_inhibiting_shortcuts.get(),
+                false,
             )
         };
 
@@ -5242,6 +5387,7 @@ mod tests {
                 &screenshot_ui,
                 disable_power_key_handling,
                 is_inhibiting_shortcuts.get(),
+                false,
             )
         };
 
@@ -5384,6 +5530,7 @@ mod tests {
                 cooldown: None,
                 allow_when_locked: false,
                 allow_inhibiting: true,
+                exit_mode: false,
                 hotkey_overlay_title: None,
             },
             Bind {
@@ -5396,6 +5543,7 @@ mod tests {
                 cooldown: None,
                 allow_when_locked: false,
                 allow_inhibiting: true,
+                exit_mode: false,
                 hotkey_overlay_title: None,
             },
             Bind {
@@ -5408,6 +5556,7 @@ mod tests {
                 cooldown: None,
                 allow_when_locked: false,
                 allow_inhibiting: true,
+                exit_mode: false,
                 hotkey_overlay_title: None,
             },
             Bind {
@@ -5420,6 +5569,7 @@ mod tests {
                 cooldown: None,
                 allow_when_locked: false,
                 allow_inhibiting: true,
+                exit_mode: false,
                 hotkey_overlay_title: None,
             },
             Bind {
@@ -5432,6 +5582,7 @@ mod tests {
                 cooldown: None,
                 allow_when_locked: false,
                 allow_inhibiting: true,
+                exit_mode: false,
                 hotkey_overlay_title: None,
             },
         ]);

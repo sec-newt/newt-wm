@@ -1,0 +1,155 @@
+//! Synthetic keyboard and wheel events for driving `State::process_input_event` from tests.
+
+use smithay::backend::input::{
+    Axis, AxisRelativeDirection, AxisSource, Event, InputBackend, InputEvent, KeyState,
+    KeyboardKeyEvent, PointerAxisEvent, UnusedEvent,
+};
+use smithay::backend::winit::WinitVirtualDevice;
+use smithay::input::keyboard::Keycode;
+
+use super::Fixture;
+
+/// Input backend that only produces the events below.
+pub struct TestInput;
+
+pub struct TestKeyEvent {
+    key_code: Keycode,
+    state: KeyState,
+}
+
+pub struct TestAxisEvent {
+    vertical_v120: f64,
+}
+
+impl Event<TestInput> for TestKeyEvent {
+    fn time(&self) -> u64 {
+        0
+    }
+
+    fn device(&self) -> WinitVirtualDevice {
+        WinitVirtualDevice
+    }
+}
+
+impl KeyboardKeyEvent<TestInput> for TestKeyEvent {
+    fn key_code(&self) -> Keycode {
+        self.key_code
+    }
+
+    fn state(&self) -> KeyState {
+        self.state
+    }
+
+    fn count(&self) -> u32 {
+        1
+    }
+}
+
+impl Event<TestInput> for TestAxisEvent {
+    fn time(&self) -> u64 {
+        0
+    }
+
+    fn device(&self) -> WinitVirtualDevice {
+        WinitVirtualDevice
+    }
+}
+
+impl PointerAxisEvent<TestInput> for TestAxisEvent {
+    fn amount(&self, _axis: Axis) -> Option<f64> {
+        None
+    }
+
+    fn amount_v120(&self, axis: Axis) -> Option<f64> {
+        Some(match axis {
+            Axis::Horizontal => 0.,
+            Axis::Vertical => self.vertical_v120,
+        })
+    }
+
+    fn source(&self) -> AxisSource {
+        AxisSource::Wheel
+    }
+
+    fn relative_direction(&self, _axis: Axis) -> AxisRelativeDirection {
+        AxisRelativeDirection::Identical
+    }
+}
+
+impl InputBackend for TestInput {
+    type Device = WinitVirtualDevice;
+    type KeyboardKeyEvent = TestKeyEvent;
+    type PointerAxisEvent = TestAxisEvent;
+    type PointerButtonEvent = UnusedEvent;
+    type PointerMotionEvent = UnusedEvent;
+    type PointerMotionAbsoluteEvent = UnusedEvent;
+
+    type GestureSwipeBeginEvent = UnusedEvent;
+    type GestureSwipeUpdateEvent = UnusedEvent;
+    type GestureSwipeEndEvent = UnusedEvent;
+    type GesturePinchBeginEvent = UnusedEvent;
+    type GesturePinchUpdateEvent = UnusedEvent;
+    type GesturePinchEndEvent = UnusedEvent;
+    type GestureHoldBeginEvent = UnusedEvent;
+    type GestureHoldEndEvent = UnusedEvent;
+
+    type TouchDownEvent = UnusedEvent;
+    type TouchUpEvent = UnusedEvent;
+    type TouchMotionEvent = UnusedEvent;
+    type TouchCancelEvent = UnusedEvent;
+    type TouchFrameEvent = UnusedEvent;
+    type TabletToolAxisEvent = UnusedEvent;
+    type TabletToolProximityEvent = UnusedEvent;
+    type TabletToolTipEvent = UnusedEvent;
+    type TabletToolButtonEvent = UnusedEvent;
+
+    type SwitchToggleEvent = UnusedEvent;
+
+    type SpecialEvent = UnusedEvent;
+}
+
+/// Linux evdev key codes (`input-event-codes.h`) used by the tests.
+pub mod evdev {
+    pub const ESC: u32 = 1;
+    pub const KEY_1: u32 = 2;
+    pub const Q: u32 = 16;
+    pub const T: u32 = 20;
+    pub const LEFT_SHIFT: u32 = 42;
+    pub const LEFT: u32 = 105;
+}
+
+/// The XKB keycode (evdev code + 8) the compositor sees for an evdev key.
+pub fn xkb_keycode(evdev: u32) -> Keycode {
+    Keycode::from(evdev + 8)
+}
+
+impl Fixture {
+    fn key_event(&mut self, evdev: u32, state: KeyState) {
+        let event = TestKeyEvent {
+            key_code: xkb_keycode(evdev),
+            state,
+        };
+        self.niri_state()
+            .process_input_event::<TestInput>(InputEvent::Keyboard { event });
+    }
+
+    /// Presses a key, given as an evdev key code.
+    pub fn press_key(&mut self, evdev: u32) {
+        self.key_event(evdev, KeyState::Pressed);
+    }
+
+    /// Releases a key, given as an evdev key code.
+    pub fn release_key(&mut self, evdev: u32) {
+        self.key_event(evdev, KeyState::Released);
+    }
+
+    /// Scrolls the mouse wheel up by one notch.
+    pub fn wheel_up(&mut self) {
+        self.niri_state()
+            .process_input_event::<TestInput>(InputEvent::PointerAxis {
+                event: TestAxisEvent {
+                    vertical_v120: -120.,
+                },
+            });
+    }
+}

@@ -27,6 +27,8 @@ pub struct Bind {
     pub cooldown: Option<Duration>,
     pub allow_when_locked: bool,
     pub allow_inhibiting: bool,
+    /// Leave the active mode after this bind's action runs, even in a sticky mode.
+    pub exit_mode: bool,
     pub hotkey_overlay_title: Option<Option<String>>,
 }
 
@@ -364,6 +366,8 @@ pub enum Action {
     ZoomReset,
     SetZoom(#[knuffel(argument)] FloatOrInt<1, 100>),
     ToggleInvert,
+    EnterMode(#[knuffel(argument)] String),
+    ExitMode,
     ToggleScreenDim,
     ScreenDimOn,
     ScreenDimOff,
@@ -709,6 +713,8 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::ZoomReset {} => Self::ZoomReset,
             niri_ipc::Action::SetZoom { level } => Self::SetZoom(FloatOrInt(level)),
             niri_ipc::Action::ToggleInvert {} => Self::ToggleInvert,
+            niri_ipc::Action::EnterMode { name } => Self::EnterMode(name),
+            niri_ipc::Action::ExitMode {} => Self::ExitMode,
             niri_ipc::Action::ToggleScreenDim {} => Self::ToggleScreenDim,
             niri_ipc::Action::ScreenDimOn {} => Self::ScreenDimOn,
             niri_ipc::Action::ScreenDimOff {} => Self::ScreenDimOff,
@@ -863,6 +869,7 @@ where
         let mut allow_when_locked = false;
         let mut allow_when_locked_node = None;
         let mut allow_inhibiting = true;
+        let mut exit_mode = false;
         let mut hotkey_overlay_title = None;
         for (name, val) in &node.properties {
             match &***name {
@@ -880,6 +887,9 @@ where
                 }
                 "allow-inhibiting" => {
                     allow_inhibiting = knuffel::traits::DecodeScalar::decode(val, ctx)?;
+                }
+                "exit-mode" => {
+                    exit_mode = knuffel::traits::DecodeScalar::decode(val, ctx)?;
                 }
                 "hotkey-overlay-title" => {
                     hotkey_overlay_title = Some(knuffel::traits::DecodeScalar::decode(val, ctx)?);
@@ -906,6 +916,7 @@ where
             cooldown: None,
             allow_when_locked: false,
             allow_inhibiting: true,
+            exit_mode: false,
             hotkey_overlay_title: None,
         };
 
@@ -942,6 +953,7 @@ where
                         cooldown,
                         allow_when_locked,
                         allow_inhibiting,
+                        exit_mode,
                         hotkey_overlay_title,
                     })
                 }

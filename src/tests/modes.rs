@@ -1,0 +1,243 @@
+use client::ClientId;
+use niri_config::binds::Action;
+use niri_config::Config;
+use smithay::input::keyboard::Keycode;
+
+use super::input::{evdev, xkb_keycode};
+use super::*;
+
+const MODES: &str = r##"
+binds {
+    Mod+D { enter-mode "win"; }
+    Mod+E { enter-mode "one"; }
+    WheelScrollUp { zoom-in; }
+}
+
+mode "win" {
+    sticky
+    color "#39ff5a"
+    binds {
+        Left { focus-column-left; }
+        Shift+Left { move-column-left; }
+        "1" exit-mode=true { focus-workspace 2; }
+    }
+}
+
+mode "one" {
+    binds {
+        T { spawn "true"; }
+    }
+}
+"##;
+
+fn config(extra: &str) -> Config {
+    Config::parse_mem(&format!("{MODES}\n{extra}")).unwrap()
+}
+
+fn mode(f: &mut Fixture) -> Option<String> {
+    f.niri().active_mode.as_ref().map(|m| m.name.clone())
+}
+
+fn enter(f: &mut Fixture, name: &str) {
+    f.niri_state()
+        .do_action(Action::EnterMode(name.to_owned()), false);
+}
+
+fn suppressed(f: &mut Fixture, evdev: u32) -> bool {
+    let code: Keycode = xkb_keycode(evdev);
+    f.niri().suppressed_keys.contains(&code)
+}
+
+fn add_window(f: &mut Fixture, id: ClientId) {
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.set_size(100, 100);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+}
+
+/// Two windows in two columns, the second one focused.
+fn set_up(extra: &str) -> (Fixture, ClientId) {
+    let mut f = Fixture::with_config(config(extra));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    add_window(&mut f, id);
+    add_window(&mut f, id);
+    (f, id)
+}
+
+fn focused_id(f: &mut Fixture) -> crate::window::mapped::MappedId {
+    f.niri().layout.focus().unwrap().id()
+}
+
+#[test]
+fn enter_and_escape() {
+    let (mut f, _) = set_up("");
+    enter(&mut f, "win");
+    assert_eq!(mode(&mut f).as_deref(), Some("win"));
+
+    f.press_key(evdev::ESC);
+    assert_eq!(mode(&mut f), None);
+    // The Escape press is swallowed, including its release.
+    assert!(suppressed(&mut f, evdev::ESC));
+    f.release_key(evdev::ESC);
+    assert!(!suppressed(&mut f, evdev::ESC));
+}
+
+#[test]
+fn mode_binds_replace_keyboard_binds() {
+    let (mut f, _) = set_up("");
+    let second = focused_id(&mut f);
+
+    // No mode: bare Left is not a bind, so it goes to the client.
+    f.press_key(evdev::LEFT);
+    assert!(!suppressed(&mut f, evdev::LEFT));
+    f.release_key(evdev::LEFT);
+    assert_eq!(focused_id(&mut f), second);
+
+    enter(&mut f, "win");
+    f.press_key(evdev::LEFT);
+    assert!(suppressed(&mut f, evdev::LEFT));
+    f.release_key(evdev::LEFT);
+    assert_ne!(focused_id(&mut f), second);
+}
+
+#[test]
+fn sticky_mode_stays_on() {
+    let (mut f, _) = set_up("");
+    enter(&mut f, "win");
+    for _ in 0..2 {
+        f.press_key(evdev::LEFT);
+        f.release_key(evdev::LEFT);
+    }
+    assert_eq!(mode(&mut f).as_deref(), Some("win"));
+}
+
+#[test]
+fn exit_mode_bind_exits() {
+    let (mut f, _) = set_up("");
+    enter(&mut f, "win");
+    f.press_key(evdev::KEY_1);
+    f.release_key(evdev::KEY_1);
+    assert_eq!(mode(&mut f), None);
+    let idx = f
+        .niri()
+        .layout
+        .active_monitor_ref()
+        .unwrap()
+        .active_workspace_idx();
+    assert_eq!(idx, 1);
+}
+
+#[test]
+fn one_shot_exits_after_bind() {
+    let (mut f, _) = set_up("");
+    enter(&mut f, "one");
+    f.press_key(evdev::T);
+    assert_eq!(mode(&mut f), None);
+}
+
+#[test]
+fn catchall_exits_and_swallows() {
+    let (mut f, _) = set_up("");
+    enter(&mut f, "win");
+    f.press_key(evdev::Q);
+    assert_eq!(mode(&mut f), None);
+    assert!(suppressed(&mut f, evdev::Q));
+    f.release_key(evdev::Q);
+    assert!(!suppressed(&mut f, evdev::Q));
+}
+
+#[test]
+fn modifier_press_does_not_exit_mode() {
+    let (mut f, _) = set_up("");
+    enter(&mut f, "win");
+    f.press_key(evdev::LEFT_SHIFT);
+    assert_eq!(mode(&mut f).as_deref(), Some("win"));
+    assert!(!suppressed(&mut f, evdev::LEFT_SHIFT));
+    f.release_key(evdev::LEFT_SHIFT);
+    assert_eq!(mode(&mut f).as_deref(), Some("win"));
+}
+
+#[test]
+fn shift_chord_runs_after_modifier() {
+    let (mut f, _) = set_up("");
+    enter(&mut f, "win");
+    let second = focused_id(&mut f);
+    f.press_key(evdev::LEFT_SHIFT);
+    f.press_key(evdev::LEFT);
+    // Shift+Left is a mode bind: it ran (and swallowed the key) and the mode is still on.
+    assert!(suppressed(&mut f, evdev::LEFT));
+    assert_eq!(mode(&mut f).as_deref(), Some("win"));
+    // move-column-left keeps the focused window.
+    assert_eq!(focused_id(&mut f), second);
+    f.release_key(evdev::LEFT);
+    f.release_key(evdev::LEFT_SHIFT);
+}
+
+fn zoom(f: &mut Fixture) -> f64 {
+    f.niri_complete_animations();
+    let o = f.niri_output(1);
+    f.niri().output_state[&o].zoom.current()
+}
+
+#[test]
+fn pointer_binds_pass_through() {
+    let (mut f, _) = set_up("");
+    f.niri_move_pointer_to_output(1);
+    enter(&mut f, "win");
+    f.wheel_up();
+    assert_eq!(zoom(&mut f), 2.0);
+    assert_eq!(mode(&mut f).as_deref(), Some("win"));
+}
+
+#[test]
+fn pointer_binds_can_be_turned_off() {
+    let (mut f, _) = set_up("mode \"win\" {\n sticky\n keep-pointer-binds false\n}\n");
+    f.niri_move_pointer_to_output(1);
+    enter(&mut f, "win");
+    f.wheel_up();
+    assert_eq!(zoom(&mut f), 1.0);
+    assert_eq!(mode(&mut f).as_deref(), Some("win"));
+}
+
+#[test]
+fn unknown_mode_is_ignored() {
+    let (mut f, _) = set_up("");
+    enter(&mut f, "nope");
+    assert_eq!(mode(&mut f), None);
+
+    // Entering an unknown mode while another is on keeps the current one.
+    enter(&mut f, "win");
+    enter(&mut f, "nope");
+    assert_eq!(mode(&mut f).as_deref(), Some("win"));
+}
+
+#[test]
+fn entering_a_mode_replaces_the_active_one() {
+    let (mut f, _) = set_up("");
+    enter(&mut f, "win");
+    enter(&mut f, "one");
+    assert_eq!(mode(&mut f).as_deref(), Some("one"));
+}
+
+#[test]
+fn exit_mode_without_mode_is_a_noop() {
+    let (mut f, _) = set_up("");
+    f.niri_state().do_action(Action::ExitMode, false);
+    assert_eq!(mode(&mut f), None);
+}
+
+#[test]
+fn locking_exits_mode() {
+    let (mut f, id) = set_up("");
+    enter(&mut f, "win");
+    f.client(id).state.lock_session();
+    f.roundtrip(id);
+    assert_eq!(mode(&mut f), None);
+}

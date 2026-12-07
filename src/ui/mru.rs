@@ -1839,6 +1839,7 @@ fn make_preset_opened_binds() -> Vec<Bind> {
             cooldown: None,
             allow_when_locked: false,
             allow_inhibiting: false,
+            exit_mode: false,
             hotkey_overlay_title: None,
         })
     };

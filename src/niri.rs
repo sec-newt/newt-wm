@@ -198,6 +198,9 @@ pub struct Niri {
     pub config: Rc<RefCell<Config>>,
     /// Whole-screen invert and dim state.
     pub screen_filter: ScreenFilterState,
+
+    /// The keybinding mode that is on, if any. Only `State::enter_mode`/`exit_mode` write it.
+    pub active_mode: Option<crate::modes::ActiveMode>,
     /// Runtime overrides of the visual aids.
     pub visuals_override: VisualsOverride,
     /// Whether the pending keyboard focus change comes from the pointer (or touch, or tablet).
@@ -1569,16 +1572,16 @@ impl State {
             preserved_output_config = Some(mem::take(&mut old_config.outputs));
         }
 
-        let binds_changed = config.binds != old_config.binds;
+        let binds_changed = config.binds != old_config.binds || config.modes != old_config.modes;
         let new_mod_key = self.backend.mod_key(&config);
         if new_mod_key != self.backend.mod_key(&old_config) || binds_changed {
             self.niri
                 .hotkey_overlay
                 .on_hotkey_config_updated(new_mod_key);
-            self.niri.mods_with_mouse_binds = mods_with_mouse_binds(new_mod_key, &config.binds);
-            self.niri.mods_with_wheel_binds = mods_with_wheel_binds(new_mod_key, &config.binds);
+            self.niri.mods_with_mouse_binds = mods_with_mouse_binds(new_mod_key, &config);
+            self.niri.mods_with_wheel_binds = mods_with_wheel_binds(new_mod_key, &config);
             self.niri.mods_with_finger_scroll_binds =
-                mods_with_finger_scroll_binds(new_mod_key, &config.binds);
+                mods_with_finger_scroll_binds(new_mod_key, &config);
         }
 
         if config.window_rules != old_config.window_rules {
@@ -2452,9 +2455,9 @@ impl Niri {
             CursorManager::new(&config_.cursor.xcursor_theme, config_.cursor.xcursor_size);
 
         let mod_key = backend.mod_key(&config.borrow());
-        let mods_with_mouse_binds = mods_with_mouse_binds(mod_key, &config_.binds);
-        let mods_with_wheel_binds = mods_with_wheel_binds(mod_key, &config_.binds);
-        let mods_with_finger_scroll_binds = mods_with_finger_scroll_binds(mod_key, &config_.binds);
+        let mods_with_mouse_binds = mods_with_mouse_binds(mod_key, &config_);
+        let mods_with_wheel_binds = mods_with_wheel_binds(mod_key, &config_);
+        let mods_with_finger_scroll_binds = mods_with_finger_scroll_binds(mod_key, &config_);
 
         let screenshot_ui = ScreenshotUi::new(animation_clock.clone(), config.clone());
         let window_mru_ui = WindowMruUi::new(config.clone());
@@ -2536,6 +2539,7 @@ impl Niri {
             config,
             config_file_output_config,
             screen_filter,
+            active_mode: None,
             visuals_override: VisualsOverride::default(),
             focus_change_from_pointer: false,
             config_file_watcher: None,

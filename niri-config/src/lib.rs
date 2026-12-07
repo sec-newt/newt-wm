@@ -38,6 +38,7 @@ pub mod input;
 pub mod layer_rule;
 pub mod layout;
 pub mod misc;
+pub mod modes;
 pub mod output;
 pub mod recent_windows;
 pub mod screen_filter;
@@ -56,6 +57,7 @@ pub use crate::input::{Input, ModKey, ScrollMethod, TrackLayout, WarpMouseToFocu
 pub use crate::layer_rule::LayerRule;
 pub use crate::layout::*;
 pub use crate::misc::*;
+pub use crate::modes::Mode;
 pub use crate::output::{Output, OutputName, Outputs, Position, Vrr};
 use crate::recent_windows::RecentWindowsPart;
 pub use crate::recent_windows::{MruDirection, MruFilter, MruPreviews, MruScope, RecentWindows};
@@ -97,7 +99,15 @@ pub struct Config {
     pub switch_events: SwitchBinds,
     pub debug: Debug,
     pub workspaces: Vec<Workspace>,
+    pub modes: Vec<Mode>,
     pub recent_windows: RecentWindows,
+}
+
+impl Config {
+    /// Finds a mode by name. The last definition of a name wins.
+    pub fn find_mode(&self, name: &str) -> Option<&Mode> {
+        self.modes.iter().rev().find(|m| m.name == name)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -171,6 +181,7 @@ where
                     | "window-rule"
                     | "layer-rule"
                     | "workspace"
+                    | "mode"
                     | "include"
             ) && !seen.insert(name)
             {
@@ -222,6 +233,7 @@ where
                 "window-rule" => m_push!(window_rules),
                 "layer-rule" => m_push!(layer_rules),
                 "workspace" => m_push!(workspaces),
+                "mode" => m_push!(modes),
 
                 // Single-part sections.
                 "binds" => {
@@ -2225,6 +2237,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: false,
+                        exit_mode: false,
                         hotkey_overlay_title: Some(
                             Some(
                                 "Inhibit",
@@ -2245,6 +2258,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: false,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2265,6 +2279,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: true,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2281,6 +2296,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: Some(
                             None,
                         ),
@@ -2299,6 +2315,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2317,6 +2334,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2333,6 +2351,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2351,6 +2370,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2369,6 +2389,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2385,6 +2406,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2405,6 +2427,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2425,6 +2448,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2443,6 +2467,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: false,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2459,6 +2484,7 @@ mod tests {
                         ),
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2477,6 +2503,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: true,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                 ],
@@ -2556,6 +2583,7 @@ mod tests {
                     layout: None,
                 },
             ],
+            modes: [],
             recent_windows: RecentWindows {
                 on: false,
                 debounce_ms: 750,
@@ -2601,6 +2629,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2623,6 +2652,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2647,6 +2677,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        exit_mode: false,
                         hotkey_overlay_title: None,
                     },
                 ],
