@@ -565,6 +565,24 @@ impl Config {
 }
 
 impl ConfigPath {
+    /// The file the config is loaded from right now: the explicit path, else the user path if it
+    /// exists, else the system path if that exists, else the user path.
+    pub fn resolved(&self) -> &Path {
+        match self {
+            ConfigPath::Explicit(path) => path,
+            ConfigPath::Regular {
+                user_path,
+                system_path,
+            } => {
+                if !user_path.exists() && system_path.exists() {
+                    system_path
+                } else {
+                    user_path
+                }
+            }
+        }
+    }
+
     /// Loads the config, returns an error if it doesn't exist.
     pub fn load(&self) -> ConfigParseResult<Config, miette::Report> {
         let _span = tracy_client::span!("ConfigPath::load");
@@ -664,6 +682,30 @@ mod tests {
 
     use super::*;
     use crate::animations::{Curve, EasingParams, Kind};
+
+    #[test]
+    fn config_path_resolved() {
+        let dir = std::env::temp_dir().join(format!("newt-config-path-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let user = dir.join("user.kdl");
+        let system = dir.join("system.kdl");
+        let regular = ConfigPath::Regular {
+            user_path: user.clone(),
+            system_path: system.clone(),
+        };
+
+        // Neither exists: the user path, which is where one gets created.
+        assert_eq!(regular.resolved(), user);
+        std::fs::write(&system, "").unwrap();
+        assert_eq!(regular.resolved(), system);
+        std::fs::write(&user, "").unwrap();
+        assert_eq!(regular.resolved(), user);
+
+        let explicit = ConfigPath::Explicit(dir.join("missing.kdl"));
+        assert_eq!(explicit.resolved(), dir.join("missing.kdl"));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn parse_dim_inactive() {

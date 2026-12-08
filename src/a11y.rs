@@ -29,6 +29,8 @@ pub struct A11y {
     mru_scope: Option<MruScope>,
     last_mru_title: String,
     last_announcement: String,
+    /// Modes, minimized windows and scratchpads as of the last refresh, to announce changes.
+    hidden: Option<HiddenSnapshot>,
     to_accesskit: Option<mpsc::SyncSender<TreeUpdate>>,
 }
 
@@ -48,6 +50,7 @@ impl A11y {
             mru_scope: None,
             last_mru_title: String::new(),
             last_announcement: String::new(),
+            hidden: None,
             to_accesskit: None,
         }
     }
@@ -137,6 +140,18 @@ impl Niri {
         }
         self.a11y.workspace_id = ws_id;
 
+        // newt-wm: announce modes, minimize and scratchpads, which Orca can't see otherwise.
+        let hidden = self.hidden_snapshot();
+        if let Some(old) = &self.a11y.hidden {
+            if let Some(text) = hidden_changes_text(old, &hidden) {
+                announcement = Some(match announcement {
+                    Some(ws) => format!("{ws}. {text}"),
+                    None => text,
+                });
+            }
+        }
+        self.a11y.hidden = Some(hidden);
+
         let focus = self.a11y_focus();
 
         // Check if the MRU selection changed.
@@ -224,6 +239,28 @@ impl Niri {
         };
 
         self.a11y.update_tree(update);
+    }
+
+    fn hidden_snapshot(&self) -> HiddenSnapshot {
+        let mut snapshot = HiddenSnapshot {
+            mode: self.active_mode.as_ref().map(|m| m.name.clone()),
+            ..HiddenSnapshot::default()
+        };
+        for (_, mapped) in self.layout.windows() {
+            snapshot.windows.push(mapped.id());
+        }
+        for mapped in self.layout.minimized_windows() {
+            let name = with_toplevel_role(mapped.toplevel(), |role| {
+                spoken_window_name(role.app_id.as_deref(), role.title.as_deref())
+            });
+            snapshot.minimized.push((mapped.id(), name));
+        }
+        for (name, shown, has_hidden) in self.layout.scratchpad_states() {
+            snapshot
+                .scratchpads
+                .push((name.to_owned(), shown, has_hidden));
+        }
+        snapshot
     }
 
     pub fn a11y_announce(&mut self, mut announcement: String) {
@@ -365,5 +402,196 @@ impl DeactivationHandler for Handler {
 impl ActionHandler for Handler {
     fn do_action(&mut self, request: ActionRequest) {
         let _ = self.tx.send(Msg::Action(request));
+    }
+}
+
+/// The parts of newt-wm state that get announced when they change.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HiddenSnapshot {
+    pub mode: Option<String>,
+    /// Every window, to tell a restored window from a closed one.
+    pub windows: Vec<MappedId>,
+    /// Minimized windows and their spoken names.
+    pub minimized: Vec<(MappedId, String)>,
+    /// Scratchpad name, whether it is shown, whether it has hidden windows.
+    pub scratchpads: Vec<(String, bool, bool)>,
+}
+
+/// A short sentence for what changed between two snapshots, if anything worth saying did.
+///
+/// newt-speak says the same sentences; keep the wording in step with its announcer.
+pub fn hidden_changes_text(old: &HiddenSnapshot, new: &HiddenSnapshot) -> Option<String> {
+    let mut parts = Vec::new();
+
+    if old.mode != new.mode {
+        parts.push(match &new.mode {
+            Some(name) => format!("{} mode", capitalize(name)),
+            None => "Mode off".to_owned(),
+        });
+    }
+
+    let was_minimized = |id: &MappedId| old.minimized.iter().any(|(m, _)| m == id);
+    let is_minimized = |id: &MappedId| new.minimized.iter().any(|(m, _)| m == id);
+
+    let mut minimized_any = false;
+    // Oldest first, so several at once are read in the order they happened.
+    for (id, name) in new.minimized.iter().rev() {
+        if !was_minimized(id) {
+            parts.push(format!("Minimized {name}"));
+            minimized_any = true;
+        }
+    }
+    if minimized_any {
+        let count = new.minimized.len();
+        if let Some(last) = parts.last_mut() {
+            last.push_str(&format!(", {count} minimized"));
+        }
+    }
+    for (id, name) in &old.minimized {
+        if !is_minimized(id) && new.windows.contains(id) {
+            parts.push(format!("Restored {name}"));
+        }
+    }
+
+    for (name, shown, has_hidden) in &new.scratchpads {
+        let was_shown = old
+            .scratchpads
+            .iter()
+            .any(|(n, s, _)| n == name && *s);
+        if *shown && !was_shown {
+            parts.push(format!("Scratchpad {name} shown"));
+        } else if !*shown && was_shown && *has_hidden {
+            parts.push(format!("Scratchpad {name} hidden"));
+        }
+    }
+
+    (!parts.is_empty()).then(|| parts.join(". "))
+}
+
+/// How a window is named aloud: its app, tidied (`org.gnome.Nautilus` reads "Nautilus"), or its
+/// title when it has no app ID.
+pub fn spoken_window_name(app_id: Option<&str>, title: Option<&str>) -> String {
+    if let Some(app_id) = app_id.filter(|a| !a.is_empty()) {
+        let last = app_id.rsplit('.').next().unwrap_or(app_id);
+        let tidy = last.replace(['-', '_'], " ");
+        let tidy = tidy.trim();
+        if !tidy.is_empty() {
+            return capitalize(tidy);
+        }
+    }
+    title
+        .filter(|t| !t.is_empty())
+        .unwrap_or("Window")
+        .to_owned()
+}
+
+fn capitalize(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(n: usize) -> MappedId {
+        static IDS: std::sync::OnceLock<Vec<MappedId>> = std::sync::OnceLock::new();
+        IDS.get_or_init(|| (0..4).map(|_| MappedId::next()).collect())[n]
+    }
+
+    fn snapshot() -> HiddenSnapshot {
+        HiddenSnapshot {
+            mode: None,
+            windows: vec![id(1), id(2), id(3)],
+            minimized: Vec::new(),
+            scratchpads: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn nothing_changed_says_nothing() {
+        assert_eq!(hidden_changes_text(&snapshot(), &snapshot()), None);
+    }
+
+    #[test]
+    fn modes() {
+        let old = snapshot();
+        let mut new = snapshot();
+        new.mode = Some("window".to_owned());
+        assert_eq!(hidden_changes_text(&old, &new).as_deref(), Some("Window mode"));
+        assert_eq!(hidden_changes_text(&new, &old).as_deref(), Some("Mode off"));
+
+        let mut other = snapshot();
+        other.mode = Some("a11y".to_owned());
+        assert_eq!(hidden_changes_text(&new, &other).as_deref(), Some("A11y mode"));
+    }
+
+    #[test]
+    fn minimize_and_restore() {
+        let old = snapshot();
+        let mut new = snapshot();
+        new.minimized = vec![(id(2), "Firefox".to_owned()), (id(1), "Nautilus".to_owned())];
+        let mut one = snapshot();
+        one.minimized = vec![(id(1), "Nautilus".to_owned())];
+
+        assert_eq!(
+            hidden_changes_text(&one, &new).as_deref(),
+            Some("Minimized Firefox, 2 minimized")
+        );
+        // Two at once are read oldest first; the count goes on the last one.
+        assert_eq!(
+            hidden_changes_text(&old, &new).as_deref(),
+            Some("Minimized Nautilus. Minimized Firefox, 2 minimized")
+        );
+        assert_eq!(
+            hidden_changes_text(&new, &one).as_deref(),
+            Some("Restored Firefox")
+        );
+    }
+
+    #[test]
+    fn closing_a_minimized_window_is_not_a_restore() {
+        let mut old = snapshot();
+        old.minimized = vec![(id(2), "Firefox".to_owned())];
+        let mut new = snapshot();
+        new.windows.retain(|w| *w != id(2));
+        assert_eq!(hidden_changes_text(&old, &new), None);
+    }
+
+    #[test]
+    fn scratchpads() {
+        let mut hidden = snapshot();
+        hidden.scratchpads = vec![("magic".to_owned(), false, true)];
+        let mut shown = snapshot();
+        shown.scratchpads = vec![("magic".to_owned(), true, false)];
+
+        assert_eq!(
+            hidden_changes_text(&hidden, &shown).as_deref(),
+            Some("Scratchpad magic shown")
+        );
+        assert_eq!(
+            hidden_changes_text(&shown, &hidden).as_deref(),
+            Some("Scratchpad magic hidden")
+        );
+
+        // Its last shown window closing is not "hidden".
+        let mut empty = snapshot();
+        empty.scratchpads = vec![("magic".to_owned(), false, false)];
+        assert_eq!(hidden_changes_text(&shown, &empty), None);
+
+        // A new scratchpad created hidden says nothing.
+        assert_eq!(hidden_changes_text(&snapshot(), &hidden), None);
+    }
+
+    #[test]
+    fn spoken_names() {
+        assert_eq!(spoken_window_name(Some("org.gnome.Nautilus"), None), "Nautilus");
+        assert_eq!(spoken_window_name(Some("brave-browser"), Some("x")), "Brave browser");
+        assert_eq!(spoken_window_name(Some("firefox"), Some("x")), "Firefox");
+        assert_eq!(spoken_window_name(None, Some("My title")), "My title");
+        assert_eq!(spoken_window_name(Some(""), None), "Window");
     }
 }
