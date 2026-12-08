@@ -78,7 +78,8 @@ binds {
 **Speech Dispatcher** is the standard Linux speech service, the same one Orca uses.
 `newt-speak` talks to it directly and starts it if it isn't running.
 Choose the voice in Speech Dispatcher's own configuration (`spd-conf`), for example a [Piper](https://github.com/rhasspy/piper) voice.
-A new announcement cuts off the previous one.
+Status announcements (workspace, mode, minimize, scratchpad) queue up, so a new one waits for the one before it to finish, and a focus sentence never cuts one off.
+A focus sentence is cut off by any newer speech, so moving focus quickly only speaks the window you land on.
 
 Speech Dispatcher plays its audio as its own stream, so it also has its own volume slider in a mixer such as `pavucontrol`.
 
@@ -99,4 +100,11 @@ The `volume` and `rate` settings only apply to Speech Dispatcher.
 
 Orca works in a full newt-wm session.
 The compositor also sends mode, minimize and scratchpad changes to Orca, so Orca users hear them without `newt-speak`.
-With `quiet-when-orca`, `newt-speak` skips workspace switches while Orca is running, because Orca already announces them.
+With `quiet-when-orca`, `newt-speak` stays quiet about workspace, mode, minimize and scratchpad changes while Orca is running, because Orca already announces them.
+Focus sentences still follow `announce-focus`.
+
+### Limits
+
+`newt-speak` reads the config file newt-wm started with.
+If you switch newt-wm to a different file while it runs (`niri msg action load-config-file`), restart `newt-speak` to follow it.
+Edits to the same file are picked up straight away.

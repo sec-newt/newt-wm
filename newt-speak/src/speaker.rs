@@ -13,6 +13,9 @@ pub trait Speaker {
     fn say(&mut self, priority: Priority, text: &str);
     /// Applies changed settings (volume, rate).
     fn configure(&mut self, speech: &Speech);
+    /// Waits until the last sentence has been handed over, for one-shot commands that exit
+    /// right after speaking.
+    fn finish(&mut self) {}
 }
 
 pub fn from_config(speech: &Speech) -> Box<dyn Speaker> {
@@ -110,8 +113,47 @@ impl CommandSpeaker {
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
+            Self::remove_pid_file();
         }
     }
+
+    fn remove_pid_file() {
+        if let Some(path) = Self::pid_file() {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    /// Stops the speech program a daemon started, as recorded in the pid file.
+    ///
+    /// The file holds the pid and the process start time; a pid whose start time differs now
+    /// belongs to some other process and is left alone.
+    pub fn stop_recorded() {
+        let Some(path) = Self::pid_file() else {
+            return;
+        };
+        let Ok(content) = fs::read_to_string(&path) else {
+            return;
+        };
+        let mut parts = content.split_whitespace();
+        let (Some(pid), Some(start)) = (parts.next(), parts.next()) else {
+            return;
+        };
+        let Ok(pid) = pid.parse::<u32>() else {
+            return;
+        };
+        if process_start_time(pid).is_some_and(|now| now.to_string() == start) {
+            let _ = Command::new("kill").arg(pid.to_string()).status();
+        }
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// Start time of a process in clock ticks since boot (field 22 of `/proc/PID/stat`).
+pub fn process_start_time(pid: u32) -> Option<u64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name can hold spaces and parentheses; the fields after it can't.
+    let rest = &stat[stat.rfind(')')? + 1..];
+    rest.split_whitespace().nth(19)?.parse().ok()
 }
 
 impl Speaker for CommandSpeaker {
@@ -132,8 +174,10 @@ impl Speaker for CommandSpeaker {
             .spawn()
         {
             Ok(child) => {
-                if let Some(path) = Self::pid_file() {
-                    let _ = fs::write(path, child.id().to_string());
+                if let (Some(path), Some(start)) =
+                    (Self::pid_file(), process_start_time(child.id()))
+                {
+                    let _ = fs::write(path, format!("{} {start}", child.id()));
                 }
                 self.child = Some(child);
             }
@@ -143,6 +187,13 @@ impl Speaker for CommandSpeaker {
 
     fn configure(&mut self, speech: &Speech) {
         self.command.clone_from(&speech.command);
+    }
+
+    fn finish(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.wait();
+            Self::remove_pid_file();
+        }
     }
 }
 
@@ -154,8 +205,6 @@ impl Drop for CommandSpeaker {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
-
     use super::*;
 
     #[test]
@@ -179,18 +228,21 @@ mod tests {
         };
         let mut speaker = CommandSpeaker::new(&speech);
         speaker.say(Priority::Message, "Workspace 2, it's \"quoted\"");
-
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !out.exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        if let Some(mut child) = speaker.child.take() {
-            child.wait().unwrap();
-        }
+        // One-shot commands wait for the program instead of killing it on drop.
+        speaker.finish();
+        assert!(speaker.child.is_none());
         assert_eq!(
             fs::read_to_string(&out).unwrap(),
             "--fast|Workspace 2, it's \"quoted\""
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn start_time_tells_processes_apart() {
+        let me = std::process::id();
+        let start = process_start_time(me).unwrap();
+        assert_eq!(process_start_time(me), Some(start));
+        assert_eq!(process_start_time(u32::MAX), None);
     }
 }

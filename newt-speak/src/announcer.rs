@@ -16,6 +16,9 @@ pub enum Announcement {
     Status(String),
     /// Focus moved. Say it after the focus delay, if focus is still on this window then.
     Focus { window_id: u64, text: String },
+    /// A workspace took focus. Say it once the window updates that follow have arrived, so the
+    /// window count includes a window that moved there.
+    Workspace { id: u64 },
 }
 
 /// What the announcer needs to know beyond the config.
@@ -51,6 +54,8 @@ impl Announcer {
             self.state.apply(event);
             return out;
         }
+
+        let workspace_before = self.focused_workspace_id();
 
         match &event {
             Event::ModeChanged { mode } => {
@@ -112,10 +117,22 @@ impl Announcer {
             Event::WorkspaceActivated { id, focused } => {
                 let (id, focused) = (*id, *focused);
                 self.state.apply(event);
-                let quiet = speech.quiet_when_orca && ctx.orca_running;
-                if focused && speech.announce_workspace && !quiet {
-                    if let Some(text) = self.workspace_text(id) {
-                        out.push(Announcement::Status(text));
+                if focused && speech.announce_workspace {
+                    out.push(Announcement::Workspace { id });
+                }
+            }
+            // newt-wm sends a whole new list instead of WorkspaceActivated when the same refresh
+            // also added or removed a workspace.
+            Event::WorkspacesChanged { .. } => {
+                self.state.apply(event);
+                let now = self.focused_workspace_id();
+                // The first list after connecting isn't a switch.
+                if speech.announce_workspace
+                    && workspace_before.is_some()
+                    && now != workspace_before
+                {
+                    if let Some(id) = now {
+                        out.push(Announcement::Workspace { id });
                     }
                 }
             }
@@ -127,7 +144,22 @@ impl Announcer {
                 self.state.apply(event);
             }
         }
+
+        // Orca already hears these from newt-wm.
+        if speech.quiet_when_orca && ctx.orca_running {
+            out.retain(|a| matches!(a, Announcement::Focus { .. }));
+        }
         out
+    }
+
+    /// The focused workspace, if any.
+    pub fn focused_workspace_id(&self) -> Option<u64> {
+        self.state
+            .workspaces
+            .workspaces
+            .values()
+            .find(|ws| ws.is_focused)
+            .map(|ws| ws.id)
     }
 
     fn push_focus_change(
@@ -161,7 +193,8 @@ impl Announcer {
         Some(window_sentence(window, speech.max_title_length))
     }
 
-    fn workspace_text(&self, id: u64) -> Option<String> {
+    /// "Workspace 2, mail, 3 windows".
+    pub fn workspace_text(&self, id: u64) -> Option<String> {
         let ws = self.state.workspaces.workspaces.get(&id)?;
         let mut text = format!("Workspace {}", ws.idx);
         if let Some(name) = &ws.name {
@@ -250,10 +283,11 @@ fn scratchpad_states(windows: &HashMap<u64, Window>) -> HashMap<String, (bool, b
     for w in windows.values() {
         if let Some(name) = &w.scratchpad {
             let entry = pads.entry(name.clone()).or_default();
-            if w.workspace_id.is_some() {
-                entry.0 = true;
-            } else {
+            // Not `workspace_id`: a window being dragged has none, yet stays shown.
+            if w.is_scratchpad_hidden {
                 entry.1 = true;
+            } else {
+                entry.0 = true;
             }
         }
     }
@@ -278,6 +312,7 @@ mod tests {
             is_urgent: false,
             is_minimized: false,
             scratchpad: None,
+            is_scratchpad_hidden: false,
             layout: WindowLayout {
                 pos_in_scrolling_layout: None,
                 tile_size: (100., 100.),
@@ -378,17 +413,38 @@ mod tests {
             id: 2,
             focused: true,
         };
-        assert_eq!(a.handle(e, &s, ctx), status("Workspace 2, Brave, 1 window"));
+        assert_eq!(a.handle(e, &s, ctx), [Announcement::Workspace { id: 2 }]);
+        assert_eq!(a.workspace_text(2).unwrap(), "Workspace 2, Brave, 1 window");
         let e = Event::WorkspaceActivated {
             id: 1,
             focused: true,
         };
-        assert_eq!(a.handle(e, &s, ctx), status("Workspace 1, 2 windows"));
+        assert_eq!(a.handle(e, &s, ctx), [Announcement::Workspace { id: 1 }]);
+        assert_eq!(a.workspace_text(1).unwrap(), "Workspace 1, 2 windows");
 
         // Activated on another output without focus: nothing.
         let e = Event::WorkspaceActivated {
             id: 2,
             focused: false,
+        };
+        assert_eq!(a.handle(e, &s, ctx), []);
+    }
+
+    #[test]
+    fn workspace_switch_in_a_new_list() {
+        let mut a = primed();
+        let s = Speech::default();
+        let ctx = Context::default();
+        // Focus moved to workspace 2 and the emptied workspace 1 went away, in one refresh.
+        let mut ws = workspace(2, 1, Some("Brave"));
+        ws.is_focused = true;
+        let e = Event::WorkspacesChanged {
+            workspaces: vec![ws.clone()],
+        };
+        assert_eq!(a.handle(e, &s, ctx), [Announcement::Workspace { id: 2 }]);
+        // The same list again: no switch.
+        let e = Event::WorkspacesChanged {
+            workspaces: vec![ws],
         };
         assert_eq!(a.handle(e, &s, ctx), []);
     }
@@ -406,6 +462,16 @@ mod tests {
             focused: true,
         };
         assert_eq!(a.handle(e.clone(), &s, orca), []);
+        // Orca hears modes, minimize and scratchpads from newt-wm too.
+        let mode = Event::ModeChanged {
+            mode: Some("window".into()),
+        };
+        assert_eq!(a.handle(mode, &s, orca), []);
+        let e2 = changed(&a, 11, |w| {
+            w.is_minimized = true;
+            w.workspace_id = None;
+        });
+        assert_eq!(a.handle(e2, &s, orca), []);
 
         s.quiet_when_orca = false;
         assert_eq!(a.handle(e, &s, orca).len(), 1);
@@ -462,25 +528,47 @@ mod tests {
         let ctx = Context::default();
 
         // Two windows hidden in "magic".
+        let hide = |w: &mut Window| {
+            w.workspace_id = None;
+            w.is_scratchpad_hidden = true;
+        };
+        let show = |w: &mut Window| {
+            w.workspace_id = Some(1);
+            w.is_scratchpad_hidden = false;
+        };
         for id in [10, 11] {
             let e = changed(&a, id, |w| {
                 w.scratchpad = Some("magic".into());
-                w.workspace_id = None;
+                hide(w);
             });
             assert_eq!(a.handle(e, &s, ctx), []);
         }
 
         // Shown: the first window shown says it, the second doesn't.
-        let e = changed(&a, 10, |w| w.workspace_id = Some(1));
+        let e = changed(&a, 10, show);
         assert_eq!(a.handle(e, &s, ctx), status("Scratchpad magic shown"));
-        let e = changed(&a, 11, |w| w.workspace_id = Some(1));
+        let e = changed(&a, 11, show);
         assert_eq!(a.handle(e, &s, ctx), []);
 
         // Hidden: only once the last one is hidden.
+        let e = changed(&a, 10, hide);
+        assert_eq!(a.handle(e, &s, ctx), []);
+        let e = changed(&a, 11, hide);
+        assert_eq!(a.handle(e, &s, ctx), status("Scratchpad magic hidden"));
+    }
+
+    #[test]
+    fn dragging_a_scratchpad_window_is_not_hiding_it() {
+        let mut a = primed();
+        let s = Speech::default();
+        let ctx = Context::default();
+        let e = changed(&a, 10, |w| w.scratchpad = Some("magic".into()));
+        assert_eq!(a.handle(e, &s, ctx), status("Scratchpad magic shown"));
+        // While dragged, the window has no workspace but is still shown.
         let e = changed(&a, 10, |w| w.workspace_id = None);
         assert_eq!(a.handle(e, &s, ctx), []);
-        let e = changed(&a, 11, |w| w.workspace_id = None);
-        assert_eq!(a.handle(e, &s, ctx), status("Scratchpad magic hidden"));
+        let e = changed(&a, 10, |w| w.workspace_id = Some(1));
+        assert_eq!(a.handle(e, &s, ctx), []);
     }
 
     #[test]

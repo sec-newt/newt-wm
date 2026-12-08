@@ -151,7 +151,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (config_created_at, config_load_result) = config_path.load_or_create();
     // newt-speak reads its `speech` section from the same file. A child can't see the `-c` flag, so
     // pass the path along.
-    env::set_var("NEWT_CONFIG", config_path.resolved());
+    // Absolute, since a child may run from another directory.
+    let resolved = config_path.resolved();
+    env::set_var(
+        "NEWT_CONFIG",
+        std::path::absolute(resolved).unwrap_or_else(|_| resolved.to_path_buf()),
+    );
     let config_errored = config_load_result.config.is_err();
     let mut config = config_load_result.config.unwrap_or_else(|err| {
         warn!("{err:?}");

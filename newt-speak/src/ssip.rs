@@ -32,6 +32,9 @@ impl Priority {
     }
 }
 
+/// How long to wait for Speech Dispatcher to take a command or answer it.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(3);
+
 pub struct Ssip {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
@@ -73,6 +76,10 @@ impl Ssip {
     pub fn connect(path: &std::path::Path) -> anyhow::Result<Self> {
         let stream = UnixStream::connect(path)
             .with_context(|| format!("can't connect to {}", path.display()))?;
+        // A Speech Dispatcher that stops replying must not freeze the daemon; a timeout fails the
+        // call, and the speaker then reconnects.
+        stream.set_read_timeout(Some(REPLY_TIMEOUT))?;
+        stream.set_write_timeout(Some(REPLY_TIMEOUT))?;
         let mut ssip = Self {
             reader: BufReader::new(stream.try_clone()?),
             writer: stream,

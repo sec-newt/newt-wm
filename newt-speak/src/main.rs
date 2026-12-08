@@ -63,13 +63,11 @@ fn main() -> anyhow::Result<()> {
                 Ok(_) => "No window".to_owned(),
                 Err(err) => anyhow::bail!("newt-wm: {err}"),
             };
-            speaker::from_config(&speech).say(Priority::Message, &text);
+            say_once(&speech, &text);
             Ok(())
         }
         Some(Cmd::Stop) => {
-            if let Some(pid) = CommandSpeaker::pid_file().and_then(|p| fs::read_to_string(p).ok()) {
-                let _ = std::process::Command::new("kill").arg(pid.trim()).status();
-            }
+            CommandSpeaker::stop_recorded();
             if speech.backend == SpeechBackend::SpeechDispatcher {
                 SpeechDispatcher::new(&speech).stop_all()?;
             }
@@ -83,14 +81,21 @@ fn main() -> anyhow::Result<()> {
             } else {
                 "Focus announcements off"
             };
-            speaker::from_config(&speech).say(Priority::Message, text);
+            say_once(&speech, text);
             Ok(())
         }
         Some(Cmd::Say { text }) => {
-            speaker::from_config(&speech).say(Priority::Message, &text.join(" "));
+            say_once(&speech, &text.join(" "));
             Ok(())
         }
     }
+}
+
+/// Speaks one sentence and waits until it's handed over, for the one-shot commands.
+fn say_once(speech: &Speech, text: &str) {
+    let mut speaker = speaker::from_config(speech);
+    speaker.say(Priority::Message, text);
+    speaker.finish();
 }
 
 /// `-c`, else the file newt-wm loaded (`NEWT_CONFIG`), else `NIRI_CONFIG`, else the default.
@@ -165,12 +170,39 @@ fn orca_running() -> bool {
     })
 }
 
+/// Whether Orca is running, looked up at most every few seconds: scanning `/proc` on every
+/// window title change would be wasteful.
+#[derive(Default)]
+struct OrcaCheck {
+    checked: Option<(Instant, bool)>,
+}
+
+impl OrcaCheck {
+    const MAX_AGE: Duration = Duration::from_secs(3);
+
+    fn get(&mut self, now: Instant) -> bool {
+        match self.checked {
+            Some((at, running)) if now.duration_since(at) < Self::MAX_AGE => running,
+            _ => {
+                let running = orca_running();
+                self.checked = Some((now, running));
+                running
+            }
+        }
+    }
+}
+
+/// How long a workspace sentence waits for the window updates that follow the switch.
+const WORKSPACE_SETTLE: Duration = Duration::from_millis(40);
+
 /// The daemon's decisions, separate from sockets and clocks so tests can drive it.
 pub struct Daemon {
     announcer: Announcer,
     pub speech: Speech,
     /// A focus sentence waiting for focus to settle.
     pending_focus: Option<(u64, String, Instant)>,
+    /// A focused workspace waiting for its window updates.
+    pending_workspace: Option<(u64, Instant)>,
 }
 
 impl Daemon {
@@ -179,7 +211,17 @@ impl Daemon {
             announcer: Announcer::new(),
             speech,
             pending_focus: None,
+            pending_workspace: None,
         }
+    }
+
+    /// Applies new settings, dropping waiting sentences if speech is now off.
+    pub fn set_speech(&mut self, speech: Speech) {
+        if speech.off {
+            self.pending_focus = None;
+            self.pending_workspace = None;
+        }
+        self.speech = speech;
     }
 
     pub fn on_event(
@@ -196,26 +238,48 @@ impl Daemon {
                     let delay = Duration::from_millis(u64::from(self.speech.focus_delay_ms));
                     self.pending_focus = Some((window_id, text, now + delay));
                 }
+                Announcement::Workspace { id } => {
+                    self.pending_workspace = Some((id, now + WORKSPACE_SETTLE));
+                }
             }
         }
     }
 
     /// When the daemon next needs to wake up without an event.
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.pending_focus.as_ref().map(|(_, _, at)| *at)
+        let focus = self.pending_focus.as_ref().map(|(_, _, at)| *at);
+        let workspace = self.pending_workspace.as_ref().map(|(_, at)| *at);
+        focus.into_iter().chain(workspace).min()
     }
 
-    /// Speaks the pending focus sentence once its time comes, if focus is still there.
-    pub fn tick(&mut self, now: Instant, speaker: &mut dyn Speaker) {
-        let Some((_, _, at)) = &self.pending_focus else {
-            return;
-        };
-        if now < *at {
-            return;
+    /// Speaks waiting sentences once their time comes: the workspace if it still has focus, then
+    /// the focus sentence if that window still has focus and focus announcements are still on.
+    /// `focus_on` is asked only when a focus sentence is due.
+    pub fn tick(
+        &mut self,
+        now: Instant,
+        focus_on: impl FnOnce(&Speech) -> bool,
+        speaker: &mut dyn Speaker,
+    ) {
+        if self.pending_workspace.is_some_and(|(_, at)| now >= at) {
+            let (id, _) = self.pending_workspace.take().unwrap();
+            if self.announcer.focused_workspace_id() == Some(id) {
+                if let Some(text) = self.announcer.workspace_text(id) {
+                    speaker.say(Priority::Message, &text);
+                }
+            }
         }
-        let (id, text, _) = self.pending_focus.take().unwrap();
-        if self.announcer.focused_window().map(|w| w.id) == Some(id) {
-            speaker.say(Priority::Text, &text);
+
+        if self
+            .pending_focus
+            .as_ref()
+            .is_some_and(|(_, _, at)| now >= *at)
+        {
+            let (id, text, _) = self.pending_focus.take().unwrap();
+            let still_focused = self.announcer.focused_window().map(|w| w.id) == Some(id);
+            if still_focused && !self.speech.off && focus_on(&self.speech) {
+                speaker.say(Priority::Text, &text);
+            }
         }
     }
 }
@@ -241,6 +305,7 @@ fn run_daemon(config_path: Option<PathBuf>, speech: Speech) -> anyhow::Result<()
 
     let mut speaker = speaker::from_config(&speech);
     let mut daemon = Daemon::new(speech);
+    let mut orca = OrcaCheck::default();
 
     loop {
         let received = match daemon.next_deadline() {
@@ -256,13 +321,11 @@ fn run_daemon(config_path: Option<PathBuf>, speech: Speech) -> anyhow::Result<()
                     } else {
                         speaker.configure(&new);
                     }
-                    daemon.speech = new;
+                    daemon.set_speech(new);
                 }
                 let ctx = Context {
                     focus_on: focus_on(&daemon.speech),
-                    orca_running: daemon.speech.quiet_when_orca
-                        && matches!(event, Event::WorkspaceActivated { .. })
-                        && orca_running(),
+                    orca_running: daemon.speech.quiet_when_orca && orca.get(Instant::now()),
                 };
                 daemon.on_event(event, ctx, Instant::now(), speaker.as_mut());
             }
@@ -270,7 +333,7 @@ fn run_daemon(config_path: Option<PathBuf>, speech: Speech) -> anyhow::Result<()
             Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
             Err(RecvTimeoutError::Timeout) => {}
         }
-        daemon.tick(Instant::now(), speaker.as_mut());
+        daemon.tick(Instant::now(), focus_on, speaker.as_mut());
     }
 }
 
@@ -302,6 +365,7 @@ mod tests {
             is_urgent: false,
             is_minimized: false,
             scratchpad: None,
+            is_scratchpad_hidden: false,
             layout: WindowLayout {
                 pos_in_scrolling_layout: None,
                 tile_size: (1., 1.),
@@ -328,12 +392,12 @@ mod tests {
         for (i, id) in [1, 2, 3].into_iter().enumerate() {
             let at = t0 + Duration::from_millis(40 * i as u64);
             d.on_event(Event::WindowFocusChanged { id: Some(id) }, on, at, &mut rec);
-            d.tick(at, &mut rec);
+            d.tick(at, |_| true, &mut rec);
         }
         assert!(rec.0.is_empty());
 
         // 150 ms after the last move.
-        d.tick(t0 + Duration::from_millis(80 + 150), &mut rec);
+        d.tick(t0 + Duration::from_millis(80 + 150), |_| true, &mut rec);
         assert_eq!(rec.0, [(Priority::Text, "Gamma".to_owned())]);
         assert_eq!(d.next_deadline(), None);
     }
@@ -357,7 +421,7 @@ mod tests {
             t0,
             &mut rec,
         );
-        d.tick(t0 + Duration::from_secs(1), &mut rec);
+        d.tick(t0 + Duration::from_secs(1), |_| true, &mut rec);
         assert!(rec.0.is_empty());
     }
 
@@ -377,6 +441,76 @@ mod tests {
             &mut rec,
         );
         assert_eq!(rec.0, [(Priority::Message, "Launch mode".to_owned())]);
+    }
+
+    fn workspace(id: u64, idx: u8, focused: bool) -> niri_ipc::Workspace {
+        niri_ipc::Workspace {
+            id,
+            idx,
+            name: None,
+            output: Some("DP-1".to_owned()),
+            is_urgent: false,
+            is_active: focused,
+            is_focused: focused,
+            active_window_id: None,
+        }
+    }
+
+    #[test]
+    fn workspace_count_includes_a_window_moved_there() {
+        let mut d = Daemon::new(Speech::default());
+        let mut rec = Recorder::default();
+        let ctx = Context::default();
+        let t0 = Instant::now();
+        let workspaces = vec![workspace(1, 1, true), workspace(2, 2, false)];
+        d.on_event(Event::WorkspacesChanged { workspaces }, ctx, t0, &mut rec);
+        let mut moved = window(1, "alpha");
+        let mut other = window(2, "beta");
+        other.workspace_id = Some(2);
+        let windows = vec![moved.clone(), other];
+        d.on_event(Event::WindowsChanged { windows }, ctx, t0, &mut rec);
+
+        // newt-wm sends the workspace switch before the moved window's update.
+        let e = Event::WorkspaceActivated {
+            id: 2,
+            focused: true,
+        };
+        d.on_event(e, ctx, t0, &mut rec);
+        moved.workspace_id = Some(2);
+        let e = Event::WindowOpenedOrChanged { window: moved };
+        d.on_event(e, ctx, t0, &mut rec);
+        assert!(rec.0.is_empty());
+
+        d.tick(t0 + WORKSPACE_SETTLE, |_| true, &mut rec);
+        assert_eq!(
+            rec.0,
+            [(Priority::Message, "Workspace 2, 2 windows".to_owned())]
+        );
+    }
+
+    #[test]
+    fn waiting_focus_is_dropped_when_focus_speech_turns_off() {
+        let mut d = Daemon::new(Speech::default());
+        let mut rec = Recorder::default();
+        let on = Context {
+            focus_on: true,
+            ..Context::default()
+        };
+        let t0 = Instant::now();
+        let windows = vec![window(1, "alpha")];
+        d.on_event(Event::WindowsChanged { windows }, on, t0, &mut rec);
+        d.on_event(Event::WindowFocusChanged { id: Some(1) }, on, t0, &mut rec);
+        // Toggled off before the delay ran out.
+        d.tick(t0 + Duration::from_secs(1), |_| false, &mut rec);
+        assert!(rec.0.is_empty());
+
+        d.on_event(Event::WindowFocusChanged { id: None }, on, t0, &mut rec);
+        d.on_event(Event::WindowFocusChanged { id: Some(1) }, on, t0, &mut rec);
+        d.set_speech(Speech {
+            off: true,
+            ..Speech::default()
+        });
+        assert_eq!(d.next_deadline(), None);
     }
 
     #[test]
