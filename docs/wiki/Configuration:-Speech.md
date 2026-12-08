@@ -83,7 +83,17 @@ A new announcement cuts off the previous one.
 Speech Dispatcher plays its audio as its own stream, so it also has its own volume slider in a mixer such as `pavucontrol`.
 
 **Command** runs any program with the text as its last argument, for example an existing text-to-speech script.
+It runs through `sh`, so `~/` paths and extra arguments work:
+
+```kdl
+speech {
+    backend "command"
+    command "~/.config/hypr/scripts/tts-speak.sh"
+}
+```
+
 A new announcement stops the previous program first.
+The `volume` and `rate` settings only apply to Speech Dispatcher.
 
 ### Orca
 

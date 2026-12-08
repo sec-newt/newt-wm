@@ -164,11 +164,23 @@ mode "a11y" {
         D { toggle-screen-dim; }
 
         R { spawn-sh "~/.config/hypr/scripts/read-selection.sh"; }
-        W { spawn-sh "~/.config/hypr/scripts/speak-window.sh"; }
-        X { spawn-sh "~/.config/hypr/scripts/stop-speech.sh"; }
+        W { spawn "newt-speak" "window"; }
+        X { spawn "newt-speak" "stop"; }
         O { spawn-sh "~/Scripts/Accessibility/sr-read-screen.sh"; }
         M { spawn-sh "~/Scripts/Accessibility/sr-read-mouse.sh"; }
         F { spawn-sh "~/.config/hypr/scripts/toggle-focus-follows-mouse.sh"; }
-        A { spawn-sh "~/.config/hypr/scripts/toggle-focus-announce.sh"; }
+        A { spawn "newt-speak" "toggle-focus"; }
     }
+}
+
+// Spoken announcements (newt-speak). The W, X and A keys in A11Y mode above drive it.
+// Choose the voice in Speech Dispatcher (`spd-conf`), for example a Piper voice.
+spawn-at-startup "newt-speak"
+speech {
+    volume 0                  // newt-speak's own volume, -100..100
+    announce-focus false      // A in A11Y mode turns this on until the next login
+    announce-workspace true
+    announce-mode true
+    announce-minimize true
+    announce-scratchpad true
 }

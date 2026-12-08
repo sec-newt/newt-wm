@@ -436,7 +436,8 @@ pub fn hidden_changes_text(old: &HiddenSnapshot, new: &HiddenSnapshot) -> Option
     let mut minimized_any = false;
     // Oldest first, so several at once are read in the order they happened.
     for (id, name) in new.minimized.iter().rev() {
-        if !was_minimized(id) {
+        // A window that opens minimized (a background app) isn't news.
+        if !was_minimized(id) && old.windows.contains(id) {
             parts.push(format!("Minimized {name}"));
             minimized_any = true;
         }
@@ -454,10 +455,7 @@ pub fn hidden_changes_text(old: &HiddenSnapshot, new: &HiddenSnapshot) -> Option
     }
 
     for (name, shown, has_hidden) in &new.scratchpads {
-        let was_shown = old
-            .scratchpads
-            .iter()
-            .any(|(n, s, _)| n == name && *s);
+        let was_shown = old.scratchpads.iter().any(|(n, s, _)| n == name && *s);
         if *shown && !was_shown {
             parts.push(format!("Scratchpad {name} shown"));
         } else if !*shown && was_shown && *has_hidden {
@@ -521,19 +519,28 @@ mod tests {
         let old = snapshot();
         let mut new = snapshot();
         new.mode = Some("window".to_owned());
-        assert_eq!(hidden_changes_text(&old, &new).as_deref(), Some("Window mode"));
+        assert_eq!(
+            hidden_changes_text(&old, &new).as_deref(),
+            Some("Window mode")
+        );
         assert_eq!(hidden_changes_text(&new, &old).as_deref(), Some("Mode off"));
 
         let mut other = snapshot();
         other.mode = Some("a11y".to_owned());
-        assert_eq!(hidden_changes_text(&new, &other).as_deref(), Some("A11y mode"));
+        assert_eq!(
+            hidden_changes_text(&new, &other).as_deref(),
+            Some("A11y mode")
+        );
     }
 
     #[test]
     fn minimize_and_restore() {
         let old = snapshot();
         let mut new = snapshot();
-        new.minimized = vec![(id(2), "Firefox".to_owned()), (id(1), "Nautilus".to_owned())];
+        new.minimized = vec![
+            (id(2), "Firefox".to_owned()),
+            (id(1), "Nautilus".to_owned()),
+        ];
         let mut one = snapshot();
         one.minimized = vec![(id(1), "Nautilus".to_owned())];
 
@@ -550,6 +557,15 @@ mod tests {
             hidden_changes_text(&new, &one).as_deref(),
             Some("Restored Firefox")
         );
+    }
+
+    #[test]
+    fn opening_minimized_is_not_announced() {
+        let mut old = snapshot();
+        old.windows.retain(|w| *w != id(3));
+        let mut new = snapshot();
+        new.minimized = vec![(id(3), "Mail".to_owned())];
+        assert_eq!(hidden_changes_text(&old, &new), None);
     }
 
     #[test]
@@ -588,8 +604,14 @@ mod tests {
 
     #[test]
     fn spoken_names() {
-        assert_eq!(spoken_window_name(Some("org.gnome.Nautilus"), None), "Nautilus");
-        assert_eq!(spoken_window_name(Some("brave-browser"), Some("x")), "Brave browser");
+        assert_eq!(
+            spoken_window_name(Some("org.gnome.Nautilus"), None),
+            "Nautilus"
+        );
+        assert_eq!(
+            spoken_window_name(Some("brave-browser"), Some("x")),
+            "Brave browser"
+        );
         assert_eq!(spoken_window_name(Some("firefox"), Some("x")), "Firefox");
         assert_eq!(spoken_window_name(None, Some("My title")), "My title");
         assert_eq!(spoken_window_name(Some(""), None), "Window");

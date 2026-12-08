@@ -133,3 +133,23 @@ Scratchpads:
 - [ ] Toggling floating on a shown scratchpad window removes it from the scratchpad (`niri msg windows` no longer shows `Scratchpad:`).
 - [ ] Closing a hidden scratchpad window (for example a tray app quitting) does not crash niri.
 - [ ] Clicking a hidden scratchpad window in a taskbar shows its scratchpad and focuses it.
+
+### Pending hand checks: speech
+
+Build both programs with `cargo build --release -p niri -p newt-speak`, and put `newt-speak`
+on `PATH` (for example a link in `~/.local/bin`). Install `speech-dispatcher` and choose its
+voice with `spd-conf`. Use `docs/newt/black-ice.kdl`, which starts `newt-speak` and binds it in
+the A11Y mode.
+
+- [ ] `newt-speak say "hello"` speaks in the chosen voice.
+- [ ] Switching workspace, a mode on and off, minimize and restore, and showing and hiding a
+      scratchpad each speak once.
+- [ ] `A` in A11Y mode says "Focus announcements on"; quick Left/Right presses then speak only
+      the window focus lands on.
+- [ ] `W` speaks the focused window; `X` cuts a long sentence off.
+- [ ] Speech has its own slider in `pavucontrol`; `volume` in the `speech` section changes it
+      too, live on save.
+- [ ] Full session with Orca running: workspace switches are spoken once, not twice, and Orca
+      reads mode, minimize and scratchpad changes.
+- [ ] Killing `speech-dispatcher` mid-session: the next announcement still works.
+- [ ] Quitting newt-wm also ends `newt-speak`.

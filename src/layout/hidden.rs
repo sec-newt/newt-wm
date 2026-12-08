@@ -243,9 +243,10 @@ impl<W: LayoutElement> Layout<W> {
     /// Each scratchpad's name, whether any of its windows is shown, and whether any is hidden.
     pub fn scratchpad_states(&self) -> impl Iterator<Item = (&str, bool, bool)> {
         self.scratchpads.iter().map(|pad| {
-            let shown = pad.shown.iter().any(|id| {
-                self.is_floating_in_workspace(id) || self.is_interactively_moving(id)
-            });
+            let shown = pad
+                .shown
+                .iter()
+                .any(|id| self.is_floating_in_workspace(id) || self.is_interactively_moving(id));
             (pad.name.as_str(), shown, !pad.hidden.is_empty())
         })
     }
