@@ -191,6 +191,18 @@ pub(super) struct AlphaAnimation {
     offscreen: OffscreenBuffer,
 }
 
+/// Replaces the active colour (and any active gradient) with the keybinding mode's colour.
+fn with_mode_color(
+    mut config: niri_config::FocusRing,
+    mode_color: Option<niri_config::Color>,
+) -> niri_config::FocusRing {
+    if let Some(color) = mode_color {
+        config.active_color = color;
+        config.active_gradient = None;
+    }
+    config
+}
+
 impl<W: LayoutElement> Tile<W> {
     pub fn new(
         window: W,
@@ -204,10 +216,12 @@ impl<W: LayoutElement> Tile<W> {
         let focus_ring_config = options.layout.focus_ring.merged_with(&rules.focus_ring);
         let shadow_config = options.layout.shadow.merged_with(&rules.shadow);
         let sizing_mode = window.sizing_mode();
+        let border_config = with_mode_color(border_config.into(), options.mode_color);
+        let focus_ring_config = with_mode_color(focus_ring_config, options.mode_color);
 
         Self {
             window,
-            border: FocusRing::new(border_config.into()),
+            border: FocusRing::new(border_config),
             focus_ring: FocusRing::new(focus_ring_config),
             shadow: Shadow::new(shadow_config),
             sizing_mode,
@@ -267,7 +281,10 @@ impl<W: LayoutElement> Tile<W> {
 
         let mut border_config = self.options.layout.border.merged_with(&rules.border);
         border_config.width = round_max1(border_config.width);
-        self.border.update_config(border_config.into());
+        self.border.update_config(with_mode_color(
+            border_config.into(),
+            self.options.mode_color,
+        ));
 
         let mut focus_ring_config = self
             .options
@@ -275,12 +292,23 @@ impl<W: LayoutElement> Tile<W> {
             .focus_ring
             .merged_with(&rules.focus_ring);
         focus_ring_config.width = round_max1(focus_ring_config.width);
-        self.focus_ring.update_config(focus_ring_config);
+        self.focus_ring
+            .update_config(with_mode_color(focus_ring_config, self.options.mode_color));
 
         let shadow_config = self.options.layout.shadow.merged_with(&rules.shadow);
         self.shadow.update_config(shadow_config);
 
         self.window.update_config(self.options.blur);
+    }
+
+    #[cfg(test)]
+    pub fn focus_ring_active_color(&self) -> niri_config::Color {
+        self.focus_ring.active_color()
+    }
+
+    #[cfg(test)]
+    pub fn border_active_color(&self) -> niri_config::Color {
+        self.border.active_color()
     }
 
     pub fn update_shaders(&mut self) {
@@ -419,7 +447,10 @@ impl<W: LayoutElement> Tile<W> {
         let rules = self.window.rules();
         let mut border_config = self.options.layout.border.merged_with(&rules.border);
         border_config.width = round_max1(border_config.width);
-        self.border.update_config(border_config.into());
+        self.border.update_config(with_mode_color(
+            border_config.into(),
+            self.options.mode_color,
+        ));
 
         let mut focus_ring_config = self
             .options
@@ -427,7 +458,8 @@ impl<W: LayoutElement> Tile<W> {
             .focus_ring
             .merged_with(&rules.focus_ring);
         focus_ring_config.width = round_max1(focus_ring_config.width);
-        self.focus_ring.update_config(focus_ring_config);
+        self.focus_ring
+            .update_config(with_mode_color(focus_ring_config, self.options.mode_color));
 
         let shadow_config = self.options.layout.shadow.merged_with(&rules.shadow);
         self.shadow.update_config(shadow_config);

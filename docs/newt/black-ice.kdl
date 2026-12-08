@@ -41,3 +41,134 @@ prefer-no-csd
 // binds {
 //     Mod+Alt+I { toggle-invert; }
 // }
+
+// ---------------------------------------------------------------------------------------------
+// Modes, scratchpads and minimize: the Black ICE workflow, translated from Hyprland submaps.
+//
+// KEY COLLISIONS with niri's stock config (resources/default-config.kdl). Where you merge this
+// into the stock binds, remove the stock bind first or the duplicate is an error:
+//   - Mod+D is the stock `spawn "fuzzel"` launcher; here it enters the WINDOW mode. Use the
+//     LAUNCH mode (Mod+E, then a key) or move the launcher to another key.
+//   - Mod+Page_Down / Mod+Page_Up are the stock `focus-workspace-down/up`; here they minimize and
+//     restore windows. Mod+U / Mod+I still switch workspaces.
+//   - Mod+E, Mod+A, Mod+S, Mod+Shift+S and Mod+Ctrl+Return are unused by the stock config, so
+//     nothing collides. (Mod+Shift+E is stock `quit` and stays different from Mod+E.)
+// ---------------------------------------------------------------------------------------------
+
+binds {
+    Mod+D { enter-mode "window"; }
+    Mod+E { enter-mode "launch"; }
+    Mod+A { enter-mode "a11y"; }
+
+    // Scratchpads.
+    Mod+S       { toggle-scratchpad "magic"; }
+    Mod+Shift+S { move-window-to-scratchpad "magic"; }
+    Mod+Ctrl+Return { toggle-scratchpad "terminal"; }
+
+    // Minimize. These replace the stock workspace binds on the same keys.
+    Mod+Page_Down { minimize-window; }
+    Mod+Page_Up   { restore-minimized; }
+}
+
+// The drop-down terminal: starts hidden in the "terminal" scratchpad, shown with Mod+Ctrl+Return.
+window-rule {
+    match app-id="^scratch-term$"
+    open-in-scratchpad "terminal"
+    open-floating true
+    default-column-width { proportion 0.6; }
+    default-window-height { proportion 0.5; }
+}
+spawn-at-startup "alacritty" "--class" "scratch-term"
+
+// A background app that starts minimized, without taking focus. Uncomment and change the app id.
+// window-rule {
+//     match app-id="^mail-bridge$"
+//     open-minimized true
+// }
+
+// WINDOW mode (Mod+D): move and resize windows with bare keys. Stays on until Escape or a
+// workspace key.
+mode "window" {
+    color "#39ff5a"
+    sticky
+
+    binds {
+        Left  { focus-column-left; }
+        Right { focus-column-right; }
+        Up    { focus-window-up; }
+        Down  { focus-window-down; }
+
+        Shift+Left  { move-column-left; }
+        Shift+Right { move-column-right; }
+        Shift+Up    { move-window-up; }
+        Shift+Down  { move-window-down; }
+
+        Ctrl+Left  { set-column-width "-80"; }
+        Ctrl+Right { set-column-width "+80"; }
+        Ctrl+Up    { set-window-height "-80"; }
+        Ctrl+Down  { set-window-height "+80"; }
+
+        F     { fullscreen-window; }
+        Space { toggle-window-floating; }
+        C     { center-column; }
+
+        // Digit keys must be quoted. These leave the mode after moving the window.
+        "1" exit-mode=true { move-window-to-workspace 1; }
+        "2" exit-mode=true { move-window-to-workspace 2; }
+        "3" exit-mode=true { move-window-to-workspace 3; }
+        "4" exit-mode=true { move-window-to-workspace 4; }
+        "5" exit-mode=true { move-window-to-workspace 5; }
+        "6" exit-mode=true { move-window-to-workspace 6; }
+        "7" exit-mode=true { move-window-to-workspace 7; }
+        "8" exit-mode=true { move-window-to-workspace 8; }
+        "9" exit-mode=true { move-window-to-workspace 9; }
+        "0" exit-mode=true { move-window-to-workspace 10; }
+    }
+}
+
+// LAUNCH mode (Mod+E): one-shot. Press a key to start an app.
+mode "launch" {
+    color "#ff2bd6"
+
+    binds {
+        T { spawn "alacritty"; }
+        G { spawn "ghostty"; }
+        B { spawn "brave-origin"; }
+        O { spawn "obsidian"; }
+        Z { spawn "zeditor"; }
+        C { spawn "t3code"; }
+        F { spawn "dolphin"; }
+        J { spawn "jellyfin"; }
+        S { spawn-sh "flatpak run com.valvesoftware.Steam"; }
+    }
+}
+
+// A11Y mode (Mod+A): zoom and the speech and screen-reader helpers. The mouse wheel zooms while
+// the mode is on.
+mode "a11y" {
+    color "#ffb340"
+    sticky
+    keep-pointer-binds true
+
+    binds {
+        WheelScrollUp   { zoom-in; }
+        WheelScrollDown { zoom-out; }
+        // "+" is Shift+Equal on US layouts (binds match the level-1 keysym); Plus only fires
+        // on layouts where "+" is unshifted.
+        Shift+Equal { zoom-in; }
+        Plus  { zoom-in; }
+        Equal { zoom-in; }
+        Minus { zoom-out; }
+
+        I { toggle-invert; }
+        D { toggle-screen-dim; }
+
+        R { spawn-sh "~/.config/hypr/scripts/read-selection.sh"; }
+        W { spawn-sh "~/.config/hypr/scripts/speak-window.sh"; }
+        X { spawn-sh "~/.config/hypr/scripts/stop-speech.sh"; }
+        O { spawn-sh "~/Scripts/Accessibility/sr-read-screen.sh"; }
+        M { spawn-sh "~/Scripts/Accessibility/sr-read-mouse.sh"; }
+        F { spawn-sh "~/.config/hypr/scripts/toggle-focus-follows-mouse.sh"; }
+        A { spawn-sh "~/.config/hypr/scripts/toggle-focus-announce.sh"; }
+    }
+}

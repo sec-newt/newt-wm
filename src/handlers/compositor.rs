@@ -150,14 +150,33 @@ impl CompositorHandler for State {
                     // moment, that is here.
                     let is_floating = rules.compute_open_floating(toplevel);
 
+                    // A window that opens minimized goes straight into the minimized list and
+                    // never takes focus, whatever open-focused says.
+                    let open_minimized = rules.open_minimized == Some(true);
+
+                    // A window that opens in a scratchpad is hidden right away and never takes
+                    // focus. Opening minimized wins over it.
+                    let open_in_scratchpad = rules.open_in_scratchpad.clone();
+                    if open_minimized && open_in_scratchpad.is_some() {
+                        warn!(
+                            "window rules match both open-minimized and open-in-scratchpad; \
+                             opening minimized"
+                        );
+                    }
+                    let open_in_scratchpad = open_in_scratchpad.filter(|_| !open_minimized);
+
                     // Figure out if we should activate the window.
-                    let activate = rules.open_focused.map(|focus| {
-                        if focus {
-                            ActivateWindow::Yes
-                        } else {
-                            ActivateWindow::No
-                        }
-                    });
+                    let activate = if open_minimized || open_in_scratchpad.is_some() {
+                        Some(ActivateWindow::No)
+                    } else {
+                        rules.open_focused.map(|focus| {
+                            if focus {
+                                ActivateWindow::Yes
+                            } else {
+                                ActivateWindow::No
+                            }
+                        })
+                    };
                     let activate = activate.unwrap_or_else(|| {
                         // Check the token timestamp again in case the window took a while between
                         // requesting activation and mapping.
@@ -232,6 +251,28 @@ impl CompositorHandler for State {
                         }
                     } else {
                         error!("layout is missing the window that we just added");
+                    }
+
+                    if open_minimized {
+                        // The window was added without focus; now hide it. There's nothing to
+                        // animate.
+                        self.niri.layout.minimize_window(Some(&window));
+                        if let Some(output) = output {
+                            self.niri.queue_redraw(&output);
+                        }
+                        return;
+                    }
+
+                    if let Some(name) = open_in_scratchpad {
+                        // The window was added without focus; now hide it. There's nothing to
+                        // animate.
+                        self.niri
+                            .layout
+                            .move_window_to_scratchpad(Some(&window), &name);
+                        if let Some(output) = output {
+                            self.niri.queue_redraw(&output);
+                        }
+                        return;
                     }
 
                     if let Some(output) = output {
@@ -315,8 +356,9 @@ impl CompositorHandler for State {
 
                     if let Some(output) = output {
                         self.niri.queue_redraw(&output);
-                        self.niri.queue_redraw_mru_output();
                     }
+                    // A minimized window has no output but can still be in the MRU.
+                    self.niri.queue_redraw_mru_output();
                     return;
                 }
 

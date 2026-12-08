@@ -48,6 +48,8 @@ window-rule {
     open-fullscreen true
     open-floating true
     open-focused false
+    open-minimized true
+    open-in-scratchpad "terminal"
 
     // Properties that apply continuously.
     draw-border-with-background false
@@ -527,6 +529,41 @@ window-rule {
     match app-id=r#"^org\.keepassxc\.KeePassXC$"# title="^Unlock Database - KeePassXC$"
 
     open-focused true
+}
+```
+
+#### `open-minimized`
+
+Set this to `true` to open the window straight into the [minimized](./Configuration:-Minimize.md) list.
+It never takes focus, whatever `open-focused` says.
+Restore it later with `restore-minimized`, from a taskbar, or with the recent windows switcher.
+
+This is handy for apps that should start in the background, like a mail bridge started with `spawn-at-startup`.
+
+```kdl
+window-rule {
+    match app-id="^mail-bridge$"
+
+    open-minimized true
+}
+```
+
+#### `open-in-scratchpad`
+
+Set this to a name to open the window straight into that [scratchpad](./Configuration:-Scratchpads.md), hidden.
+It never takes focus.
+If the target scratchpad is currently shown, the new window joins it as a floating window, unfocused, wherever it would normally open: the active workspace, the one `open-on-workspace` names, or its parent window's workspace for a dialog.
+That need not be where the scratchpad is showing; the next `toggle-scratchpad` gathers it with the others.
+Show it later with `toggle-scratchpad`.
+This is how a drop-down terminal starts.
+
+If `open-minimized` also matches, the window opens minimized instead and niri logs a warning.
+
+```kdl
+window-rule {
+    match app-id="^scratch-term$"
+
+    open-in-scratchpad "terminal"
 }
 ```
 

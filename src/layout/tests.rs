@@ -15,6 +15,7 @@ use super::*;
 
 mod animations;
 mod fullscreen;
+mod hidden;
 
 impl<W: LayoutElement> Default for Layout<W> {
     fn default() -> Self {
@@ -754,6 +755,23 @@ enum Op {
         #[proptest(strategy = "arbitrary_layout_part().prop_map(Box::new)")]
         layout_config: Box<niri_config::LayoutPart>,
     },
+    MinimizeWindow(#[proptest(strategy = "proptest::option::of(1..=5usize)")] Option<usize>),
+    RestoreMinimized,
+    RestoreWindow(#[proptest(strategy = "1..=5usize")] usize),
+    MoveWindowToScratchpad {
+        #[proptest(strategy = "proptest::option::of(1..=5usize)")]
+        id: Option<usize>,
+        #[proptest(strategy = "arbitrary_scratchpad_name()")]
+        name: &'static str,
+    },
+    ToggleScratchpad {
+        #[proptest(strategy = "arbitrary_scratchpad_name()")]
+        name: &'static str,
+    },
+}
+
+fn arbitrary_scratchpad_name() -> impl Strategy<Value = &'static str> {
+    prop_oneof![Just("s"), Just("t")]
 }
 
 impl Op {
@@ -920,6 +938,9 @@ impl Op {
                 mut params,
                 next_to_id,
             } => {
+                if layout.has_window(&params.id) {
+                    return;
+                }
                 let mut found_next_to = false;
 
                 if let Some(InteractiveMoveState::Moving(move_)) = &layout.interactive_move {
@@ -989,6 +1010,9 @@ impl Op {
                 mut params,
                 ws_name,
             } => {
+                if layout.has_window(&params.id) {
+                    return;
+                }
                 let ws_name = format!("ws{ws_name}");
                 let mut ws_id = None;
 
@@ -1392,6 +1416,12 @@ impl Op {
                     }
                 }
 
+                if layout.is_hidden(&id) {
+                    let (_, win) = layout.windows().find(|(_, win)| win.0.id == id).unwrap();
+                    win.0.parent_id.set(new_parent_id);
+                    update = true;
+                }
+
                 match &mut layout.monitor_set {
                     MonitorSet::Normal { monitors, .. } => {
                         'outer: for mon in monitors {
@@ -1448,6 +1478,16 @@ impl Op {
                         }
                         return;
                     }
+                }
+
+                // Hidden (minimized or scratchpad) windows keep talking to the compositor.
+                if layout.is_hidden(&id) {
+                    let (_, win) = layout.windows().find(|(_, win)| win.0.id == id).unwrap();
+                    if win.communicate() {
+                        // FIXME: serial.
+                        layout.update_window(&id, None);
+                    }
+                    return;
                 }
 
                 match &mut layout.monitor_set {
@@ -1626,6 +1666,23 @@ impl Op {
 
                 layout.update_options(options);
             }
+            Op::MinimizeWindow(id) => {
+                let id = id.filter(|id| layout.has_window(id));
+                layout.minimize_window(id.as_ref());
+            }
+            Op::RestoreMinimized => {
+                layout.restore_minimized();
+            }
+            Op::RestoreWindow(id) => {
+                layout.restore_window(&id);
+            }
+            Op::MoveWindowToScratchpad { id, name } => {
+                let id = id.filter(|id| layout.has_window(id));
+                layout.move_window_to_scratchpad(id.as_ref(), name);
+            }
+            Op::ToggleScratchpad { name } => {
+                layout.toggle_scratchpad(name);
+            }
         }
     }
 }
@@ -1750,6 +1807,15 @@ fn operations_dont_panic() {
         Op::ConsumeOrExpelWindowRight { id: None },
         Op::MoveWorkspaceToOutput(1),
         Op::ToggleColumnTabbedDisplay,
+        Op::MinimizeWindow(None),
+        Op::MinimizeWindow(Some(1)),
+        Op::RestoreMinimized,
+        Op::RestoreWindow(2),
+        Op::MoveWindowToScratchpad {
+            id: None,
+            name: "s",
+        },
+        Op::ToggleScratchpad { name: "s" },
     ];
 
     for third in &every_op {

@@ -188,9 +188,14 @@ impl XdgShellHandler for State {
             return;
         };
 
-        let Some((mapped, _)) = self.niri.layout.find_window_and_output(wl_surface) else {
+        let Some((mapped, output)) = self.niri.layout.find_window_and_output(wl_surface) else {
             return;
         };
+
+        // Hidden (minimized or scratchpad) windows can't be resized interactively.
+        if output.is_none() {
+            return;
+        }
 
         let edges = ResizeEdge::from(edges);
         let window = mapped.window.clone();
@@ -404,6 +409,19 @@ impl XdgShellHandler for State {
             grab,
             has_keyboard_grab: can_receive_keyboard_focus,
         });
+    }
+
+    fn minimize_request(&mut self, toplevel: ToplevelSurface) {
+        // Requests from unmapped windows are ignored: there's nothing to hide yet. Use the
+        // open-minimized window rule to start a window minimized.
+        if let Some((mapped, _)) = self
+            .niri
+            .layout
+            .find_window_and_output(toplevel.wl_surface())
+        {
+            let window = mapped.window.clone();
+            self.minimize_window(&window);
+        }
     }
 
     fn maximize_request(&mut self, toplevel: ToplevelSurface) {
@@ -883,8 +901,9 @@ impl XdgShellHandler for State {
 
         if let Some(output) = output {
             self.niri.queue_redraw(&output);
-            self.niri.queue_redraw_mru_output();
         }
+        // A minimized window has no output but can still be in the MRU.
+        self.niri.queue_redraw_mru_output();
     }
 
     fn popup_destroyed(&mut self, surface: PopupSurface) {

@@ -922,6 +922,54 @@ pub enum Action {
     },
     /// Toggle inverting the colors of the whole screen.
     ToggleInvert {},
+    /// Turn on a keybinding mode.
+    EnterMode {
+        /// Name of the mode, as defined by a `mode` node in the config.
+        #[cfg_attr(feature = "clap", arg())]
+        name: String,
+    },
+    /// Turn off the active keybinding mode.
+    ExitMode {},
+    /// Minimize a window.
+    ///
+    /// The window is hidden until restored. Focus moves the way it would if the window closed.
+    MinimizeWindow {
+        /// Id of the window to minimize.
+        ///
+        /// If `None`, uses the focused window.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: Option<u64>,
+    },
+    /// Restore the most recently minimized window and focus it.
+    RestoreMinimized {},
+    /// Restore a minimized window by id and focus it.
+    RestoreWindow {
+        /// Id of the window to restore.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: u64,
+    },
+    /// Show, hide, or bring over a named scratchpad.
+    ///
+    /// Scratchpads are created on first use.
+    ToggleScratchpad {
+        /// Name of the scratchpad.
+        #[cfg_attr(feature = "clap", arg())]
+        name: String,
+    },
+    /// Put a window in a named scratchpad.
+    ///
+    /// If the scratchpad is hidden, the window is hidden with it. If it is shown, the window joins
+    /// it as a floating window.
+    MoveWindowToScratchpad {
+        /// Name of the scratchpad.
+        #[cfg_attr(feature = "clap", arg())]
+        name: String,
+        /// Id of the window to move.
+        ///
+        /// If `None`, uses the focused window.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: Option<u64>,
+    },
     /// Toggle dimming the whole screen.
     ToggleScreenDim {},
     /// Dim the whole screen.
@@ -1348,6 +1396,14 @@ pub struct Window {
     pub is_floating: bool,
     /// Whether this window requests your attention.
     pub is_urgent: bool,
+    /// Whether this window is minimized.
+    ///
+    /// A minimized window is hidden and has no workspace.
+    pub is_minimized: bool,
+    /// Name of the scratchpad this window is in, whether shown or hidden.
+    ///
+    /// A window hidden in a scratchpad has no workspace.
+    pub scratchpad: Option<String>,
     /// Position- and size-related properties of the window.
     pub layout: WindowLayout,
     /// Timestamp when the window was most recently focused.
@@ -1692,6 +1748,14 @@ pub enum Event {
     OverviewOpenedOrClosed {
         /// The new state of the overview.
         is_open: bool,
+    },
+    /// The active keybinding mode changed.
+    ///
+    /// You will always receive this event when connecting to the event stream, indicating the
+    /// current mode.
+    ModeChanged {
+        /// Name of the active mode, or `None` if no mode is on.
+        mode: Option<String>,
     },
     /// The configuration was reloaded.
     ///

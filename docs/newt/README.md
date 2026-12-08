@@ -99,3 +99,37 @@ Visuals (nested window, then real hardware):
 - [ ] `toggle-dim-inactive` and `toggle-focus-flash` turn each effect off and back on.
 - [ ] A video on the other monitor keeps playing while dimmed (dimming is an overlay, not a pause).
 - [ ] With invert on, dim-inactive and focus flash still look right (known: they are composited before invert, so dimming lightens and the cyan flash appears orange).
+
+### Pending hand checks: modes, minimize, scratchpads
+
+Use `docs/newt/black-ice.kdl` merged into a test config (remove the stock `Mod+D` and
+`Mod+Page_Down/Up` binds first). Nested run, then real hardware.
+
+Modes:
+
+- [ ] `Mod+D` turns the focus ring green; Left/Right move focus; `Shift` pressed alone does not leave the mode, and `Shift+Left` then moves the column.
+- [ ] `1` moves the window to workspace 1 and leaves the mode; Escape and an unbound key also leave it (the unbound key is swallowed).
+- [ ] `Mod+E` (magenta) then `T` starts a terminal, and the mode is off afterwards.
+- [ ] `Mod+A` (amber): the mouse wheel zooms, `I` inverts, `D` dims, and the mode stays on until Escape.
+- [ ] Locking the screen with a mode on, then unlocking, leaves the normal binds working.
+- [ ] `niri msg event-stream` prints `Mode changed: window` and `Mode changed: none`.
+
+Minimize:
+
+- [ ] `Mod+Page_Down` hides the focused window and focus moves on; `Mod+Page_Up` brings it back focused.
+- [ ] Alt+Tab lists the minimized window; confirming it restores it.
+- [ ] A minimize button in a GTK client-side-decorated app minimizes it.
+- [ ] waybar `wlr/taskbar`: the minimized window stays listed; clicking it restores it, clicking the active window minimizes it (if waybar is set to).
+- [ ] `niri msg windows` shows `Minimized: yes` and workspace `(none)`.
+- [ ] With `minimize { restore-to-original-workspace; }`, a window comes back on the workspace it left.
+- [ ] A floating window restores at its old position, and on the current output if it was moved there.
+
+Scratchpads:
+
+- [ ] `Mod+Shift+S` hides the focused window; `Mod+S` shows it floating and focused; `Mod+S` again hides it.
+- [ ] A second window moved into a shown "magic" scratchpad joins it; both hide and show together.
+- [ ] With the scratchpad shown on workspace 1, switch to workspace 2 and press `Mod+S`: it comes over and focuses (it does not hide).
+- [ ] The drop-down terminal (`scratch-term`) starts hidden at login without taking focus; `Mod+Ctrl+Return` shows and hides it.
+- [ ] Toggling floating on a shown scratchpad window removes it from the scratchpad (`niri msg windows` no longer shows `Scratchpad:`).
+- [ ] Closing a hidden scratchpad window (for example a tray app quitting) does not crash niri.
+- [ ] Clicking a hidden scratchpad window in a taskbar shows its scratchpad and focuses it.

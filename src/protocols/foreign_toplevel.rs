@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use arrayvec::ArrayVec;
+use smithay::desktop::Window;
 use smithay::output::Output;
 use smithay::reexports::wayland_protocols::ext::foreign_toplevel_list::v1::server::{
     ext_foreign_toplevel_handle_v1::{self, ExtForeignToplevelHandleV1}, ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
@@ -21,9 +22,11 @@ use smithay::wayland::shell::xdg::{
     ToplevelState, ToplevelStateSet, XdgToplevelSurfaceRoleAttributes
 };
 
+use crate::layout::Layout;
 use crate::niri::State;
-use crate::window::mapped::MappedId;
 use crate::utils::with_toplevel_role_and_current;
+use crate::window::mapped::MappedId;
+use crate::window::Mapped;
 
 const EXT_LIST_VERSION: u32 = 1;
 const WLR_MANAGEMENT_VERSION: u32 = 3;
@@ -43,13 +46,15 @@ pub trait ForeignToplevelHandler {
     fn unset_fullscreen(&mut self, wl_surface: WlSurface);
     fn set_maximized(&mut self, wl_surface: WlSurface);
     fn unset_maximized(&mut self, wl_surface: WlSurface);
+    fn set_minimized(&mut self, wl_surface: WlSurface);
+    fn unset_minimized(&mut self, wl_surface: WlSurface);
 }
 
 struct ToplevelData {
     identifier: MappedId,
     title: Option<String>,
     app_id: Option<String>,
-    states: ArrayVec<u32, 3>,
+    states: ArrayVec<u32, 4>,
     output: Option<Output>,
 
     ext_list_instances: HashSet<ExtForeignToplevelHandleV1>,
@@ -117,7 +122,17 @@ pub fn refresh(state: &mut State) {
     // Save the focused window for last, this way when the focus changes, we will first deactivate
     // the previous window and only then activate the newly focused window.
     let mut focused = None;
-    state.niri.layout.with_windows(|mapped, output, _, _| {
+    let layout = &state.niri.layout;
+    // A window that starts hidden (open-minimized, open-in-scratchpad) was never on an output.
+    // Report it on the active output so that per-output taskbars still list it.
+    let fallback_output = layout.active_output().cloned();
+    let connected: Vec<Output> = layout.outputs().cloned().collect();
+    layout.with_windows(|mapped, output, _, _| {
+        let presence = Presence::of(layout, &mapped.window);
+        let output = match output {
+            None if presence.is_hidden() => fallback_output.as_ref(),
+            output => output,
+        };
         let toplevel = mapped.toplevel();
         let wl_surface = toplevel.wl_surface();
         with_toplevel_role_and_current(toplevel, |role, cur| {
@@ -126,7 +141,9 @@ pub fn refresh(state: &mut State) {
                 return;
             };
 
-            if state.niri.keyboard_focus.surface() == Some(wl_surface) {
+            if presence == Presence::Shown
+                && state.niri.keyboard_focus.surface() == Some(wl_surface)
+            {
                 focused = Some((mapped.id(), mapped.window.clone(), output.cloned()));
             } else {
                 refresh_toplevel(
@@ -136,7 +153,8 @@ pub fn refresh(state: &mut State) {
                     role,
                     cur,
                     output,
-                    false,
+                    presence,
+                    &connected,
                 );
             }
         });
@@ -159,7 +177,8 @@ pub fn refresh(state: &mut State) {
                 role,
                 cur,
                 output.as_ref(),
-                true,
+                Presence::Focused,
+                &connected,
             );
         });
     }
@@ -190,6 +209,7 @@ pub fn on_output_bound(state: &mut State, output: &Output, wl_output: &WlOutput)
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn refresh_toplevel(
     protocol_state: &mut ForeignToplevelManagerState,
     wl_surface: &WlSurface,
@@ -197,9 +217,10 @@ fn refresh_toplevel(
     role: &XdgToplevelSurfaceRoleAttributes,
     current: &ToplevelState,
     output: Option<&Output>,
-    has_focus: bool,
+    presence: Presence,
+    connected: &[Output],
 ) {
-    let states = to_state_vec(&current.states, has_focus);
+    let states = to_state_vec(&current.states, presence);
 
     match protocol_state.toplevels.entry(wl_surface.clone()) {
         Entry::Occupied(entry) => {
@@ -232,8 +253,13 @@ fn refresh_toplevel(
                 states_changed = true;
             }
 
+            // A hidden window has no output in the layout. Keep reporting the output it was on
+            // while that output is connected, so that per-output taskbars keep listing it. Once
+            // it disconnects, move the window to the fallback output.
+            let keep_hidden_output =
+                presence.is_hidden() && data.output.as_ref().is_some_and(|o| connected.contains(o));
             let mut output_changed = false;
-            if data.output.as_ref() != output {
+            if !keep_hidden_output && data.output.as_ref() != output {
                 data.output = output.cloned();
                 output_changed = true;
             }
@@ -586,8 +612,10 @@ where
             zwlr_foreign_toplevel_handle_v1::Request::UnsetMaximized => {
                 state.unset_maximized(surface)
             }
-            zwlr_foreign_toplevel_handle_v1::Request::SetMinimized => (),
-            zwlr_foreign_toplevel_handle_v1::Request::UnsetMinimized => (),
+            zwlr_foreign_toplevel_handle_v1::Request::SetMinimized => state.set_minimized(surface),
+            zwlr_foreign_toplevel_handle_v1::Request::UnsetMinimized => {
+                state.unset_minimized(surface)
+            }
             zwlr_foreign_toplevel_handle_v1::Request::Activate { .. } => {
                 state.activate(surface);
             }
@@ -619,8 +647,43 @@ where
     }
 }
 
-fn to_state_vec(states: &ToplevelStateSet, has_focus: bool) -> ArrayVec<u32, 3> {
+/// Where a window is, as far as taskbars care.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Presence {
+    /// On a workspace, with keyboard focus.
+    Focused,
+    /// On a workspace, without keyboard focus.
+    Shown,
+    Minimized,
+    /// Hidden in a scratchpad.
+    InHiddenScratchpad,
+}
+
+impl Presence {
+    /// The presence of a window, not counting keyboard focus.
+    fn of(layout: &Layout<Mapped>, window: &Window) -> Self {
+        if layout.is_minimized(window) {
+            Presence::Minimized
+        } else if layout
+            .scratchpad_of(window)
+            .is_some_and(|(_, hidden)| hidden)
+        {
+            Presence::InHiddenScratchpad
+        } else {
+            Presence::Shown
+        }
+    }
+
+    fn is_hidden(self) -> bool {
+        matches!(self, Presence::Minimized | Presence::InHiddenScratchpad)
+    }
+}
+
+fn to_state_vec(states: &ToplevelStateSet, presence: Presence) -> ArrayVec<u32, 4> {
     let mut rv = ArrayVec::new();
+    if presence == Presence::Minimized {
+        rv.push(zwlr_foreign_toplevel_handle_v1::State::Minimized as u32);
+    }
     if states.contains(xdg_toplevel::State::Maximized) {
         rv.push(zwlr_foreign_toplevel_handle_v1::State::Maximized as u32);
     }
@@ -636,7 +699,7 @@ fn to_state_vec(states: &ToplevelStateSet, has_focus: bool) -> ArrayVec<u32, 3> 
     // focus, i.e. they don't expect multiple windows to have it set at once. Even Waybar which
     // handles multiple activated windows correctly uses it in its design in such a way that
     // keyboard focus would make more sense. Let's do what the clients expect.
-    if has_focus {
+    if presence == Presence::Focused {
         rv.push(zwlr_foreign_toplevel_handle_v1::State::Activated as u32);
     }
 
@@ -666,4 +729,24 @@ macro_rules! delegate_foreign_toplevel {
             smithay::reexports::wayland_protocols_wlr::foreign_toplevel::v1::server::zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1: ()
         ] => $crate::protocols::foreign_toplevel::ForeignToplevelManagerState);
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimized_window_state_includes_minimized() {
+        let minimized = zwlr_foreign_toplevel_handle_v1::State::Minimized as u32;
+        let activated = zwlr_foreign_toplevel_handle_v1::State::Activated as u32;
+
+        let states = to_state_vec(&ToplevelStateSet::default(), Presence::Minimized);
+        assert_eq!(states.as_slice(), &[minimized]);
+
+        let states = to_state_vec(&ToplevelStateSet::default(), Presence::Focused);
+        assert_eq!(states.as_slice(), &[activated]);
+
+        let states = to_state_vec(&ToplevelStateSet::default(), Presence::Shown);
+        assert!(states.is_empty());
+    }
 }

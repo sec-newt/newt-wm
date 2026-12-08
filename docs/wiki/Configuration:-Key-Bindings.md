@@ -416,3 +416,26 @@ binds {
     Super+Alt+L allow-inhibiting=false { spawn "swaylock"; }
 }
 ```
+
+#### `enter-mode`, `exit-mode`
+
+Turn a [keybinding mode](./Configuration:-Modes.md) on or off.
+`enter-mode` takes the mode's name.
+
+```kdl
+binds {
+    Mod+D { enter-mode "window"; }
+    Mod+Shift+D { exit-mode; }
+}
+```
+
+Binds inside a `mode` block have one extra property, `exit-mode=true`, which leaves the mode after the action runs, even in a sticky mode.
+
+```kdl
+mode "window" {
+    sticky
+    binds {
+        "1" exit-mode=true { move-window-to-workspace 1; }
+    }
+}
+```

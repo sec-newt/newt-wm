@@ -34,6 +34,10 @@ pub struct WindowRule {
     pub open_floating: Option<bool>,
     #[knuffel(child, unwrap(argument))]
     pub open_focused: Option<bool>,
+    #[knuffel(child, unwrap(argument))]
+    pub open_minimized: Option<bool>,
+    #[knuffel(child, unwrap(argument))]
+    pub open_in_scratchpad: Option<String>,
 
     // Rules applied dynamically.
     #[knuffel(child, unwrap(argument))]
@@ -160,4 +164,26 @@ pub enum RelativeTo {
     Bottom,
     Left,
     Right,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Config;
+
+    #[test]
+    fn open_in_scratchpad_parses() {
+        let c = Config::parse_mem(
+            r#"
+            window-rule {
+                match app-id="scratch-term"
+                open-in-scratchpad "terminal"
+            }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            c.window_rules[0].open_in_scratchpad.as_deref(),
+            Some("terminal")
+        );
+    }
 }

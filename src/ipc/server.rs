@@ -515,6 +515,8 @@ async fn handle_event_stream_client(client: EventStreamClient) -> anyhow::Result
 fn make_ipc_window(
     mapped: &Mapped,
     workspace_id: Option<WorkspaceId>,
+    is_minimized: bool,
+    scratchpad: Option<String>,
     layout: WindowLayout,
 ) -> niri_ipc::Window {
     with_toplevel_role(mapped.toplevel(), |role| niri_ipc::Window {
@@ -526,9 +528,36 @@ fn make_ipc_window(
         is_focused: mapped.is_focused(),
         is_floating: mapped.is_floating(),
         is_urgent: mapped.is_urgent(),
+        is_minimized,
+        scratchpad,
         layout,
         focus_timestamp: mapped.get_focus_timestamp().map(Timestamp::from),
     })
+}
+
+/// Name of the scratchpad the window is in, shown or hidden.
+fn scratchpad_name(layout: &crate::layout::Layout<Mapped>, mapped: &Mapped) -> Option<String> {
+    layout
+        .scratchpad_of(&mapped.window)
+        .map(|(name, _)| name.to_owned())
+}
+
+/// The IPC windows, as `niri msg windows` would list them.
+#[cfg(test)]
+pub fn ipc_windows(layout: &crate::layout::Layout<Mapped>) -> Vec<niri_ipc::Window> {
+    let mut windows = Vec::new();
+    layout.with_windows(|mapped, _, ws_id, window_layout| {
+        let is_minimized = layout.is_minimized(&mapped.window);
+        let scratchpad = scratchpad_name(layout, mapped);
+        windows.push(make_ipc_window(
+            mapped,
+            ws_id,
+            is_minimized,
+            scratchpad,
+            window_layout,
+        ));
+    });
+    windows
 }
 
 impl State {
@@ -711,22 +740,29 @@ impl State {
                 focused_id = Some(id);
             }
 
+            let is_minimized = layout.is_minimized(&mapped.window);
+            let scratchpad = scratchpad_name(layout, mapped);
+
             let Some(ipc_win) = state.windows.get(&id) else {
-                let window = make_ipc_window(mapped, ws_id, window_layout);
+                let window =
+                    make_ipc_window(mapped, ws_id, is_minimized, scratchpad, window_layout);
                 events.push(Event::WindowOpenedOrChanged { window });
                 return;
             };
 
             let workspace_id = ws_id.map(|id| id.get());
-            let mut changed =
-                ipc_win.workspace_id != workspace_id || ipc_win.is_floating != mapped.is_floating();
+            let mut changed = ipc_win.workspace_id != workspace_id
+                || ipc_win.is_floating != mapped.is_floating()
+                || ipc_win.is_minimized != is_minimized
+                || ipc_win.scratchpad != scratchpad;
 
             changed |= with_toplevel_role(mapped.toplevel(), |role| {
                 ipc_win.title != role.title || ipc_win.app_id != role.app_id
             });
 
             if changed {
-                let window = make_ipc_window(mapped, ws_id, window_layout);
+                let window =
+                    make_ipc_window(mapped, ws_id, is_minimized, scratchpad, window_layout);
                 events.push(Event::WindowOpenedOrChanged { window });
                 return;
             }
@@ -802,6 +838,24 @@ impl State {
         }
 
         let event = Event::OverviewOpenedOrClosed { is_open };
+        state.apply(event.clone());
+        server.send_event(event);
+    }
+
+    pub fn ipc_refresh_mode(&mut self) {
+        let Some(server) = &self.niri.ipc_server else {
+            return;
+        };
+
+        let mut state = server.event_stream_state.borrow_mut();
+        let state = &mut state.mode;
+        let mode = self.niri.active_mode.as_ref().map(|m| m.name.clone());
+
+        if state.mode == mode {
+            return;
+        }
+
+        let event = Event::ModeChanged { mode };
         state.apply(event.clone());
         server.send_event(event);
     }

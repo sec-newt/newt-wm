@@ -2,13 +2,17 @@ use fixture::Fixture;
 
 mod client;
 mod fixture;
+mod input;
 mod server;
 
 mod animations;
 mod floating;
 mod fullscreen;
 mod layer_shell;
+mod minimize;
+mod modes;
 mod remove_output;
+mod scratchpad;
 mod screen_filter;
 mod transactions;
 mod visuals;

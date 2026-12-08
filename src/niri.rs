@@ -198,6 +198,9 @@ pub struct Niri {
     pub config: Rc<RefCell<Config>>,
     /// Whole-screen invert and dim state.
     pub screen_filter: ScreenFilterState,
+
+    /// The keybinding mode that is on, if any. Only `State::enter_mode`/`exit_mode` write it.
+    pub active_mode: Option<crate::modes::ActiveMode>,
     /// Runtime overrides of the visual aids.
     pub visuals_override: VisualsOverride,
     /// Whether the pending keyboard focus change comes from the pointer (or touch, or tablet).
@@ -340,6 +343,8 @@ pub struct Niri {
     pub suppressed_buttons: HashSet<u32>,
     pub bind_cooldown_timers: HashMap<Key, RegistrationToken>,
     pub bind_repeat_timer: Option<RegistrationToken>,
+    /// Bumped whenever a mode is entered or left, so queued bind runs can tell it changed.
+    pub mode_epoch: u64,
     pub keyboard_focus: KeyboardFocus,
     pub layer_shell_on_demand_focus: Option<LayerSurface>,
     pub idle_inhibiting_surfaces: HashSet<WlSurface>,
@@ -1016,6 +1021,16 @@ impl State {
         self.niri.queue_redraw_all();
     }
 
+    /// Minimizes a window. Focus moves the way it would if the window closed.
+    ///
+    /// Does nothing for a window that is already hidden (minimized or in a hidden scratchpad).
+    pub fn minimize_window(&mut self, window: &Window) {
+        self.niri.layout.minimize_window(Some(window));
+        self.maybe_warp_cursor_to_focus();
+        // FIXME: granular
+        self.niri.queue_redraw_all();
+    }
+
     pub fn confirm_mru(&mut self) {
         if let Some(window) = self.niri.close_mru(MruCloseRequest::Confirm) {
             self.focus_window(&window);
@@ -1569,16 +1584,19 @@ impl State {
             preserved_output_config = Some(mem::take(&mut old_config.outputs));
         }
 
-        let binds_changed = config.binds != old_config.binds;
+        let binds_changed = config.binds != old_config.binds || config.modes != old_config.modes;
         let new_mod_key = self.backend.mod_key(&config);
         if new_mod_key != self.backend.mod_key(&old_config) || binds_changed {
             self.niri
                 .hotkey_overlay
                 .on_hotkey_config_updated(new_mod_key);
-            self.niri.mods_with_mouse_binds = mods_with_mouse_binds(new_mod_key, &config.binds);
-            self.niri.mods_with_wheel_binds = mods_with_wheel_binds(new_mod_key, &config.binds);
-            self.niri.mods_with_finger_scroll_binds =
-                mods_with_finger_scroll_binds(new_mod_key, &config.binds);
+            let active_mode = self.niri.active_mode.as_ref();
+            let mouse = mods_with_mouse_binds(new_mod_key, &config, active_mode);
+            let wheel = mods_with_wheel_binds(new_mod_key, &config, active_mode);
+            let finger_scroll = mods_with_finger_scroll_binds(new_mod_key, &config, active_mode);
+            self.niri.mods_with_mouse_binds = mouse;
+            self.niri.mods_with_wheel_binds = wheel;
+            self.niri.mods_with_finger_scroll_binds = finger_scroll;
         }
 
         if config.window_rules != old_config.window_rules {
@@ -1726,6 +1744,8 @@ impl State {
         if binds_changed {
             self.niri.window_mru_ui.update_binds();
         }
+
+        self.refresh_mode_after_reload();
 
         if recent_windows_changed {
             self.niri.window_mru_ui.update_config();
@@ -2008,6 +2028,10 @@ impl State {
             return;
         }
 
+        // The screenshot UI takes over the keyboard and Escape cancels it, so leave any mode
+        // first; otherwise there is no key that exits a sticky mode while the UI is open.
+        self.exit_mode();
+
         let default_output = self
             .niri
             .output_under_cursor()
@@ -2217,7 +2241,18 @@ impl State {
             },
         );
 
-        self.niri.layout.with_windows(|mapped, _, _, _| {
+        let layout = &self.niri.layout;
+        layout.with_windows(|mapped, _, _, _| {
+            // Minimized and scratchpad-hidden windows are not rendered, so a cast of one would
+            // only show its last frame. Leave them out of the portal's window picker.
+            if layout.is_minimized(&mapped.window)
+                || layout
+                    .scratchpad_of(&mapped.window)
+                    .is_some_and(|(_, hidden)| hidden)
+            {
+                return;
+            }
+
             let id = mapped.id().get();
             let props = with_toplevel_role(mapped.toplevel(), |role| {
                 gnome_shell_introspect::WindowProperties {
@@ -2308,7 +2343,11 @@ impl Niri {
         let compositor_state = CompositorState::new_v6::<State>(&display_handle);
         let xdg_shell_state = XdgShellState::new_with_capabilities::<State>(
             &display_handle,
-            [WmCapabilities::Fullscreen, WmCapabilities::Maximize],
+            [
+                WmCapabilities::Fullscreen,
+                WmCapabilities::Maximize,
+                WmCapabilities::Minimize,
+            ],
         );
         let xdg_decoration_state =
             XdgDecorationState::new_with_filter::<State, _>(&display_handle, |client| {
@@ -2452,9 +2491,9 @@ impl Niri {
             CursorManager::new(&config_.cursor.xcursor_theme, config_.cursor.xcursor_size);
 
         let mod_key = backend.mod_key(&config.borrow());
-        let mods_with_mouse_binds = mods_with_mouse_binds(mod_key, &config_.binds);
-        let mods_with_wheel_binds = mods_with_wheel_binds(mod_key, &config_.binds);
-        let mods_with_finger_scroll_binds = mods_with_finger_scroll_binds(mod_key, &config_.binds);
+        let mods_with_mouse_binds = mods_with_mouse_binds(mod_key, &config_, None);
+        let mods_with_wheel_binds = mods_with_wheel_binds(mod_key, &config_, None);
+        let mods_with_finger_scroll_binds = mods_with_finger_scroll_binds(mod_key, &config_, None);
 
         let screenshot_ui = ScreenshotUi::new(animation_clock.clone(), config.clone());
         let window_mru_ui = WindowMruUi::new(config.clone());
@@ -2536,6 +2575,7 @@ impl Niri {
             config,
             config_file_output_config,
             screen_filter,
+            active_mode: None,
             visuals_override: VisualsOverride::default(),
             focus_change_from_pointer: false,
             config_file_watcher: None,
@@ -2607,6 +2647,7 @@ impl Niri {
             suppressed_buttons: HashSet::new(),
             bind_cooldown_timers: HashMap::new(),
             bind_repeat_timer: Option::default(),
+            mode_epoch: 0,
             presentation_state,
             security_context_state,
             gamma_control_manager_state,

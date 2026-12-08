@@ -26,6 +26,7 @@
 * [Input](./Configuration:-Input.md)
 * [Outputs](./Configuration:-Outputs.md)
 * [Key Bindings](./Configuration:-Key-Bindings.md)
+* [Modes](./Configuration:-Modes.md)
 * [Switch Events](./Configuration:-Switch-Events.md)
 * [Layout](./Configuration:-Layout.md)
 * [Named Workspaces](./Configuration:-Named-Workspaces.md)
@@ -37,6 +38,8 @@
 * [Zoom](./Configuration:-Zoom.md)
 * [Screen Filter](./Configuration:-Screen-Filter.md)
 * [Recent Windows](./Configuration:-Recent-Windows.md)
+* [Minimize](./Configuration:-Minimize.md)
+* [Scratchpads](./Configuration:-Scratchpads.md)
 * [Debug Options](./Configuration:-Debug-Options.md)
 * [Include](./Configuration:-Include.md)
 

@@ -27,6 +27,8 @@ pub struct Bind {
     pub cooldown: Option<Duration>,
     pub allow_when_locked: bool,
     pub allow_inhibiting: bool,
+    /// Leave the active mode after this bind's action runs, even in a sticky mode.
+    pub exit_mode: bool,
     pub hotkey_overlay_title: Option<Option<String>>,
 }
 
@@ -364,6 +366,16 @@ pub enum Action {
     ZoomReset,
     SetZoom(#[knuffel(argument)] FloatOrInt<1, 100>),
     ToggleInvert,
+    EnterMode(#[knuffel(argument)] String),
+    ExitMode,
+    MinimizeWindow(#[knuffel(property(name = "id"))] Option<u64>),
+    RestoreMinimized,
+    RestoreWindow(#[knuffel(property(name = "id"))] u64),
+    ToggleScratchpad(#[knuffel(argument)] String),
+    MoveWindowToScratchpad(
+        #[knuffel(argument)] String,
+        #[knuffel(property(name = "id"))] Option<u64>,
+    ),
     ToggleScreenDim,
     ScreenDimOn,
     ScreenDimOff,
@@ -709,6 +721,15 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::ZoomReset {} => Self::ZoomReset,
             niri_ipc::Action::SetZoom { level } => Self::SetZoom(FloatOrInt(level)),
             niri_ipc::Action::ToggleInvert {} => Self::ToggleInvert,
+            niri_ipc::Action::EnterMode { name } => Self::EnterMode(name),
+            niri_ipc::Action::ExitMode {} => Self::ExitMode,
+            niri_ipc::Action::MinimizeWindow { id } => Self::MinimizeWindow(id),
+            niri_ipc::Action::RestoreMinimized {} => Self::RestoreMinimized,
+            niri_ipc::Action::RestoreWindow { id } => Self::RestoreWindow(id),
+            niri_ipc::Action::ToggleScratchpad { name } => Self::ToggleScratchpad(name),
+            niri_ipc::Action::MoveWindowToScratchpad { name, id } => {
+                Self::MoveWindowToScratchpad(name, id)
+            }
             niri_ipc::Action::ToggleScreenDim {} => Self::ToggleScreenDim,
             niri_ipc::Action::ScreenDimOn {} => Self::ScreenDimOn,
             niri_ipc::Action::ScreenDimOff {} => Self::ScreenDimOff,
@@ -863,6 +884,7 @@ where
         let mut allow_when_locked = false;
         let mut allow_when_locked_node = None;
         let mut allow_inhibiting = true;
+        let mut exit_mode = false;
         let mut hotkey_overlay_title = None;
         for (name, val) in &node.properties {
             match &***name {
@@ -880,6 +902,9 @@ where
                 }
                 "allow-inhibiting" => {
                     allow_inhibiting = knuffel::traits::DecodeScalar::decode(val, ctx)?;
+                }
+                "exit-mode" => {
+                    exit_mode = knuffel::traits::DecodeScalar::decode(val, ctx)?;
                 }
                 "hotkey-overlay-title" => {
                     hotkey_overlay_title = Some(knuffel::traits::DecodeScalar::decode(val, ctx)?);
@@ -906,6 +931,7 @@ where
             cooldown: None,
             allow_when_locked: false,
             allow_inhibiting: true,
+            exit_mode: false,
             hotkey_overlay_title: None,
         };
 
@@ -942,6 +968,7 @@ where
                         cooldown,
                         allow_when_locked,
                         allow_inhibiting,
+                        exit_mode,
                         hotkey_overlay_title,
                     })
                 }
@@ -1118,6 +1145,29 @@ mod tests {
                 trigger: Trigger::Keysym(Keysym::a),
                 modifiers: Modifiers::ISO_LEVEL5_SHIFT
             },
+        );
+    }
+
+    #[test]
+    fn scratchpad_actions_parse() {
+        let c = crate::Config::parse_mem(
+            r#"
+            binds {
+                Mod+S { toggle-scratchpad "magic"; }
+                Mod+Shift+S { move-window-to-scratchpad "magic"; }
+                Mod+Ctrl+S { move-window-to-scratchpad "terminal" id=7; }
+            }
+            "#,
+        )
+        .unwrap();
+        let actions: Vec<_> = c.binds.0.iter().map(|b| b.action.clone()).collect();
+        assert_eq!(
+            actions,
+            [
+                Action::ToggleScratchpad(String::from("magic")),
+                Action::MoveWindowToScratchpad(String::from("magic"), None),
+                Action::MoveWindowToScratchpad(String::from("terminal"), Some(7)),
+            ]
         );
     }
 }

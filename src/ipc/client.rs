@@ -480,6 +480,9 @@ pub fn handle_msg(mut msg: Msg, json: bool) -> anyhow::Result<()> {
                     Event::OverviewOpenedOrClosed { is_open: opened } => {
                         println!("Overview toggled: {opened}");
                     }
+                    Event::ModeChanged { mode } => {
+                        println!("Mode changed: {}", mode.as_deref().unwrap_or("none"));
+                    }
                     Event::ConfigLoaded { failed } => {
                         let status = if failed {
                             "with an error"
@@ -701,6 +704,20 @@ fn print_window(window: &Window) {
         println!("  Workspace ID: {workspace_id}");
     } else {
         println!("  Workspace ID: (none)");
+    }
+
+    if window.is_minimized {
+        println!("  Minimized: yes");
+    }
+
+    if let Some(name) = &window.scratchpad {
+        // A hidden scratchpad window has no workspace.
+        let hidden = if window.workspace_id.is_none() {
+            " (hidden)"
+        } else {
+            ""
+        };
+        println!("  Scratchpad: \"{name}\"{hidden}");
     }
 
     let WindowLayout {
