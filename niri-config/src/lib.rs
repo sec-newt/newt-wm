@@ -43,6 +43,7 @@ pub mod modes;
 pub mod output;
 pub mod recent_windows;
 pub mod screen_filter;
+pub mod speech;
 pub mod utils;
 pub mod window_rule;
 pub mod workspace;
@@ -64,6 +65,7 @@ pub use crate::output::{Output, OutputName, Outputs, Position, Vrr};
 use crate::recent_windows::RecentWindowsPart;
 pub use crate::recent_windows::{MruDirection, MruFilter, MruPreviews, MruScope, RecentWindows};
 pub use crate::screen_filter::ScreenFilter;
+pub use crate::speech::{Speech, SpeechBackend};
 pub use crate::utils::FloatOrInt;
 use crate::utils::{Flag, MergeWith as _};
 pub use crate::window_rule::{
@@ -93,6 +95,7 @@ pub struct Config {
     pub zoom: Zoom,
     pub minimize: Minimize,
     pub screen_filter: ScreenFilter,
+    pub speech: Speech,
     pub overview: Overview,
     pub environment: Environment,
     pub xwayland_satellite: XwaylandSatellite,
@@ -222,6 +225,7 @@ where
                 "zoom" => m_merge!(zoom),
                 "minimize" => m_merge!(minimize),
                 "screen-filter" => m_merge!(screen_filter),
+                "speech" => m_merge!(speech),
                 "overview" => m_merge!(overview),
                 "xwayland-satellite" => m_merge!(xwayland_satellite),
                 "switch-events" => m_merge!(switch_events),
@@ -1948,6 +1952,21 @@ mod tests {
             screen_filter: ScreenFilter {
                 invert: false,
                 dim_brightness: 0.35,
+            },
+            speech: Speech {
+                off: false,
+                backend: SpeechDispatcher,
+                command: None,
+                volume: 0,
+                rate: 0,
+                announce_focus: false,
+                announce_workspace: true,
+                announce_mode: true,
+                announce_minimize: true,
+                announce_scratchpad: true,
+                focus_delay_ms: 150,
+                max_title_length: 80,
+                quiet_when_orca: true,
             },
             overview: Overview {
                 zoom: 0.5,
