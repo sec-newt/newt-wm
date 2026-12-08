@@ -487,3 +487,35 @@ mode "once" {
     assert_eq!(mode(&mut f).as_deref(), Some("once"));
     assert_eq!(zoom(&mut f), 1.0);
 }
+
+#[test]
+fn hotkey_overlay_in_a_one_shot_mode_keeps_the_mode() {
+    let config = Config::parse_mem(
+        r#"
+hotkey-overlay {
+    skip-at-startup
+}
+mode "one" {
+    binds {
+        Q { show-hotkey-overlay; }
+        T { spawn "true"; }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (1920, 1080));
+    enter(&mut f, "one");
+
+    f.press_key(evdev::Q);
+    f.release_key(evdev::Q);
+    // The help key shows the mode's keys and leaves the mode on.
+    assert_eq!(mode(&mut f).as_deref(), Some("one"));
+    assert!(f.niri().hotkey_overlay.is_open());
+
+    // The next key both runs and closes the overlay; this one-shot mode then ends.
+    f.press_key(evdev::T);
+    assert_eq!(mode(&mut f), None);
+    assert!(!f.niri().hotkey_overlay.is_open());
+}

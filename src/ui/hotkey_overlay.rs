@@ -22,7 +22,7 @@ use crate::utils::{output_size, to_physical_precise_round};
 
 const PADDING: i32 = 8;
 // const MARGIN: i32 = PADDING * 2;
-const FONT: &str = "sans 14px";
+const FONT: &str = "sans";
 const BORDER: i32 = 4;
 const LINE_INTERVAL: i32 = 2;
 const TITLE: &str = "Important Hotkeys";
@@ -31,6 +31,8 @@ pub struct HotkeyOverlay {
     is_open: bool,
     config: Rc<RefCell<Config>>,
     mod_key: ModKey,
+    /// The mode whose keys are shown, if the overlay was opened inside one.
+    mode: Option<String>,
     buffers: RefCell<HashMap<WeakOutput, RenderedOverlay>>,
 }
 
@@ -44,11 +46,21 @@ impl HotkeyOverlay {
             is_open: false,
             config,
             mod_key,
+            mode: None,
             buffers: RefCell::new(HashMap::new()),
         }
     }
 
-    pub fn show(&mut self) -> bool {
+    /// Opens the overlay. Inside a mode it lists that mode's keys instead of the general ones.
+    pub fn show(&mut self, mode: Option<&str>) -> bool {
+        let mode = mode.map(str::to_owned);
+        if self.mode != mode {
+            self.mode = mode;
+            self.buffers.borrow_mut().clear();
+            if self.is_open {
+                return true;
+            }
+        }
         if !self.is_open {
             self.is_open = true;
             true
@@ -102,8 +114,14 @@ impl HotkeyOverlay {
 
         let rendered = buffers.entry(weak).or_insert_with(|| {
             let renderer = renderer.as_gles_renderer();
-            render(renderer, &self.config.borrow(), self.mod_key, scale)
-                .unwrap_or_else(|_| RenderedOverlay { buffer: None })
+            render(
+                renderer,
+                &self.config.borrow(),
+                self.mod_key,
+                self.mode.as_deref(),
+                scale,
+            )
+            .unwrap_or_else(|_| RenderedOverlay { buffer: None })
         });
         let buffer = rendered.buffer.as_ref()?;
 
@@ -127,16 +145,12 @@ impl HotkeyOverlay {
 
     pub fn a11y_text(&self) -> String {
         let config = self.config.borrow();
-        let actions = collect_actions(&config);
+        let mode = self.mode.as_deref();
 
         let mut buf = String::new();
-        writeln!(&mut buf, "{TITLE}").unwrap();
+        writeln!(&mut buf, "{}", title(&config, mode)).unwrap();
 
-        for action in actions {
-            let Some((key, action)) = format_bind(&config.binds.0, action) else {
-                continue;
-            };
-
+        for (key, action) in rows(&config, mode) {
             let key = key.map(|key| key_name(true, self.mod_key, &key));
             let key = key.as_deref().unwrap_or("not bound");
 
@@ -149,6 +163,43 @@ impl HotkeyOverlay {
         }
 
         buf
+    }
+}
+
+/// The overlay's heading: the general one, or "Window mode keys" inside a mode.
+fn title(config: &Config, mode: Option<&str>) -> String {
+    match mode.filter(|name| config.find_mode(name).is_some()) {
+        Some(name) => format!("{} mode keys", capitalize(name)),
+        None => TITLE.to_owned(),
+    }
+}
+
+/// The keys and descriptions to list. Inside a mode, every bind of that mode in config order,
+/// except those with `hotkey-overlay-title=null`.
+fn rows(config: &Config, mode: Option<&str>) -> Vec<(Option<Key>, String)> {
+    if let Some(mode) = mode.and_then(|name| config.find_mode(name)) {
+        return mode
+            .binds
+            .iter()
+            .filter_map(|bind| match &bind.hotkey_overlay_title {
+                Some(None) => None,
+                Some(Some(title)) => Some((Some(bind.key), title.clone())),
+                None => Some((Some(bind.key), action_name(&bind.action))),
+            })
+            .collect();
+    }
+
+    collect_actions(config)
+        .into_iter()
+        .filter_map(|action| format_bind(&config.binds.0, action))
+        .collect()
+}
+
+fn capitalize(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
     }
 }
 
@@ -342,6 +393,7 @@ fn render(
     renderer: &mut GlesRenderer,
     config: &Config,
     mod_key: ModKey,
+    mode: Option<&str>,
     scale: f64,
 ) -> anyhow::Result<RenderedOverlay> {
     let _span = tracy_client::span!("hotkey_overlay::render");
@@ -356,9 +408,13 @@ fn render(
     // target_size.h -= margin * 2;
     // anyhow::ensure!(target_size.w > 0 && target_size.h > 0);
 
-    let strings = collect_actions(config)
+    let heading = title(config, mode);
+    let mut rows = rows(config, mode);
+    if rows.is_empty() {
+        rows.push((None, String::from("This mode has no keys")));
+    }
+    let strings = rows
         .into_iter()
-        .filter_map(|action| format_bind(&config.binds.0, action))
         .map(|(key, action)| {
             let key = key.map(|key| key_name(false, mod_key, &key));
             let key = key.as_deref().unwrap_or("(not bound)");
@@ -368,7 +424,11 @@ fn render(
         .collect::<Vec<_>>();
 
     let mut font = FontDescription::from_string(FONT);
-    font.set_absolute_size(to_physical_precise_round(scale, font.size()));
+    let text_size = f64::from(config.hotkey_overlay.text_size);
+    font.set_absolute_size(to_physical_precise_round(
+        scale,
+        text_size * f64::from(pango::SCALE),
+    ));
 
     let surface = ImageSurface::create(cairo::Format::ARgb32, 0, 0)?;
     let cr = cairo::Context::new(&surface)?;
@@ -379,7 +439,7 @@ fn render(
     let bold = AttrList::new();
     bold.insert(AttrInt::new_weight(Weight::Bold));
     layout.set_attributes(Some(&bold));
-    layout.set_text(TITLE);
+    layout.set_text(&heading);
     let title_size = layout.pixel_size();
 
     let attrs = AttrList::new();
@@ -432,7 +492,7 @@ fn render(
 
     cr.move_to(((width - title_size.0) / 2).into(), padding.into());
     layout.set_attributes(Some(&bold));
-    layout.set_text(TITLE);
+    layout.set_text(&heading);
     pangocairo::functions::show_layout(&cr, &layout);
 
     cr.move_to(padding.into(), (padding + title_size.1 + padding).into());
@@ -530,6 +590,28 @@ fn action_name(action: &Action) -> String {
         Action::MoveWindowToScratchpad(name, _) => {
             format!("Move Window to Scratchpad {}", escape_markup(name))
         }
+        Action::FocusWindowUp => String::from("Focus Window Up"),
+        Action::FocusWindowDown => String::from("Focus Window Down"),
+        Action::MoveWindowUp => String::from("Move Window Up"),
+        Action::MoveWindowDown => String::from("Move Window Down"),
+        Action::FullscreenWindow => String::from("Toggle Fullscreen"),
+        Action::CenterColumn => String::from("Center Column"),
+        Action::SetColumnWidth(change) => format!("Change Column Width {}", size_change(change)),
+        Action::SetWindowHeight(change) => format!("Change Window Height {}", size_change(change)),
+        Action::MoveWindowToWorkspace(reference, _) => {
+            format!("Move Window to Workspace {}", workspace_ref(reference))
+        }
+        Action::MoveColumnToWorkspace(reference, _) => {
+            format!("Move Column to Workspace {}", workspace_ref(reference))
+        }
+        Action::FocusWorkspace(reference) => {
+            format!("Switch to Workspace {}", workspace_ref(reference))
+        }
+        Action::EnterMode(name) => format!("{} Mode", escape_markup(&capitalize(name))),
+        Action::ExitMode => String::from("Leave the Mode"),
+        Action::SetZoom(level) => format!("Set Zoom to {}", level.0),
+        Action::ZoomToWindow => String::from("Zoom to the Window"),
+        Action::LocatePointer => String::from("Find the Pointer"),
         Action::Screenshot(_, _) => String::from("Take a Screenshot"),
         Action::Spawn(args) => format!(
             "Spawn <span face='monospace' bgcolor='#000000'>{}</span>",
@@ -540,7 +622,40 @@ fn action_name(action: &Action) -> String {
             // Fairly crude but should get the job done in most cases.
             command.split_ascii_whitespace().next().unwrap_or("")
         ),
-        _ => String::from("FIXME: Unknown"),
+        // Anything else: its name with the words split, e.g. "Toggle Keyboard Shortcuts Inhibit".
+        other => split_words(&format!("{other:?}")),
+    }
+}
+
+/// `ToggleWindowRuleOpacity(..)` → "Toggle Window Rule Opacity".
+fn split_words(debug: &str) -> String {
+    let name = debug.split(['(', ' ', '{']).next().unwrap_or(debug);
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if i > 0 && c.is_uppercase() {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    escape_markup(&out)
+}
+
+fn size_change(change: &niri_ipc::SizeChange) -> String {
+    use niri_ipc::SizeChange;
+    match change {
+        SizeChange::SetFixed(v) => format!("to {v}"),
+        SizeChange::SetProportion(v) => format!("to {v}%"),
+        SizeChange::AdjustFixed(v) => format!("by {v:+}"),
+        SizeChange::AdjustProportion(v) => format!("by {v:+}%"),
+    }
+}
+
+fn workspace_ref(reference: &niri_config::WorkspaceReference) -> String {
+    use niri_config::WorkspaceReference;
+    match reference {
+        WorkspaceReference::Id(id) => format!("id {id}"),
+        WorkspaceReference::Index(idx) => idx.to_string(),
+        WorkspaceReference::Name(name) => escape_markup(name),
     }
 }
 
@@ -679,6 +794,70 @@ mod tests {
         } else {
             String::from("None")
         }
+    }
+
+    fn mode_rows(config: &str, mode: &str) -> (String, Vec<String>) {
+        let config = Config::parse_mem(config).unwrap();
+        let rows = rows(&config, Some(mode))
+            .into_iter()
+            .map(|(key, action)| {
+                let key = key.map(|key| key_name(false, ModKey::Super, &key));
+                format!("{} : {action}", key.unwrap_or_default())
+            })
+            .collect();
+        (title(&config, Some(mode)), rows)
+    }
+
+    #[test]
+    fn mode_overlay_lists_the_modes_keys() {
+        let (title, rows) = mode_rows(
+            r#"
+            mode "window" {
+                sticky
+                binds {
+                    Left { focus-column-left; }
+                    Shift+Up { move-window-up; }
+                    Ctrl+Right { set-column-width "+80"; }
+                    "1" exit-mode=true { move-window-to-workspace 1; }
+                    F hotkey-overlay-title="Fill the Screen" { fullscreen-window; }
+                    Q hotkey-overlay-title=null { close-window; }
+                    Escape { exit-mode; }
+                }
+            }
+            "#,
+            "window",
+        );
+        assert_eq!(title, "Window mode keys");
+        assert_eq!(
+            rows,
+            [
+                "Left : Focus Column to the Left",
+                "Shift + Up : Move Window Up",
+                "Ctrl + Right : Change Column Width by +80",
+                "1 : Move Window to Workspace 1",
+                "F : Fill the Screen",
+                "Escape : Leave the Mode",
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_mode_falls_back_to_the_general_list() {
+        let config = Config::parse_mem("").unwrap();
+        assert_eq!(title(&config, Some("nope")), TITLE);
+        assert_eq!(rows(&config, Some("nope")), rows(&config, None));
+    }
+
+    #[test]
+    fn action_names_are_never_fixme() {
+        assert_eq!(
+            action_name(&Action::ToggleKeyboardShortcutsInhibit),
+            "Toggle Keyboard Shortcuts Inhibit"
+        );
+        assert_eq!(
+            action_name(&Action::EnterMode(String::from("a11y"))),
+            "A11y Mode"
+        );
     }
 
     #[test]

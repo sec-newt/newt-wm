@@ -29,6 +29,30 @@ zoom {
 - `set-zoom <level>`: set an exact zoom level, clamped to 1.0 through `max`. Integers work too, e.g. `set-zoom 4`.
   In config binds the level must be between 1 and 100, or the config fails to parse; an accepted level is then clamped to `max`.
   From the command line (`niri msg action set-zoom <level>`) any number is accepted and clamped to 1.0 through `max`.
+- `zoom-to-window`: zoom the output with the focused window so that window fills the screen width, up to `max`.
+  A window that fits is centred on screen; a taller one shows its top edge first.
+  The cursor moves to the zoom's centre point, so the view stays put until you move it.
+  A window as wide as the screen resets the zoom to 1.0.
+
+### Find the pointer
+
+The `locate-pointer` action draws a ring around the cursor that shrinks onto it, twice, over about a second and a half.
+It also shows a pointer that was hidden while typing.
+The ring is drawn on the monitor only, never in screenshots or screencasts, and is magnified along with everything else while zoomed.
+
+```kdl
+locate-pointer {
+    // Ring color.
+    color "#ffd900"
+
+    // Radius the ring starts at, in logical pixels. Between 50 and 2000.
+    size 250
+}
+
+binds {
+    Mod+Slash { locate-pointer; }
+}
+```
 
 ### Default binds
 

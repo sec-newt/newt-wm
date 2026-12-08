@@ -54,8 +54,8 @@ use crate::niri::{CastTarget, PointerVisibility, State};
 use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
 use crate::utils::spawning::{spawn, spawn_sh};
-use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
-use crate::zoom::{clamp_zoom, stepped_zoom, ZoomStep, MIN_ZOOM};
+use crate::utils::{center, get_monotonic_time, output_size, CastSessionId, ResizeEdge};
+use crate::zoom::{clamp_zoom, fit_rect, stepped_zoom, ZoomStep, MIN_ZOOM};
 
 pub mod backend_ext;
 pub mod move_grab;
@@ -644,10 +644,14 @@ impl State {
                 .find_mode(name)
                 .is_some_and(|mode| mode.binds.iter().any(|b| b.key == bind.key))
         });
-        let enters_mode = matches!(bind.action, Action::EnterMode(_));
+        // Entering a mode, or asking which keys a mode has, never ends the mode.
+        let keeps_mode = matches!(
+            bind.action,
+            Action::EnterMode(_) | Action::ShowHotkeyOverlay
+        );
         let exit_mode = bind.exit_mode;
 
-        if !self.run_bind(bind) || enters_mode {
+        if !self.run_bind(bind) || keeps_mode {
             return;
         }
 
@@ -2107,7 +2111,8 @@ impl State {
                 self.niri.layout.expand_column_to_available_width();
             }
             Action::ShowHotkeyOverlay => {
-                if self.niri.hotkey_overlay.show() {
+                let mode = self.niri.active_mode.as_ref().map(|m| m.name.clone());
+                if self.niri.hotkey_overlay.show(mode.as_deref()) {
                     self.niri.queue_redraw_all();
 
                     #[cfg(feature = "dbus")]
@@ -2335,6 +2340,14 @@ impl State {
             Action::ZoomOut => self.zoom_action(|z, cfg| stepped_zoom(z, ZoomStep::Out, cfg)),
             Action::ZoomReset => self.zoom_action(|_, _| MIN_ZOOM),
             Action::SetZoom(FloatOrInt(level)) => self.zoom_action(|_, cfg| clamp_zoom(level, cfg)),
+            Action::ZoomToWindow => self.zoom_to_window(),
+            Action::LocatePointer => {
+                if self.niri.pointer_visibility == PointerVisibility::Hidden {
+                    self.niri.pointer_visibility = PointerVisibility::Visible;
+                }
+                self.niri.locate_pointer.start(self.niri.clock.clone());
+                self.niri.queue_redraw_all();
+            }
             Action::EnterMode(name) => self.enter_mode(&name),
             Action::ExitMode => self.exit_mode(),
             Action::MinimizeWindow(id) => {
@@ -2582,6 +2595,40 @@ impl State {
             return;
         };
         let level = new_level(state.zoom.target(), &zoom_cfg);
+        state.zoom.set_target(level, zoom_cfg.max, clock, anim_cfg);
+        self.niri.queue_redraw(&output);
+    }
+
+    /// Zooms the active output so the focused window fills its width, and puts the cursor on
+    /// the zoom focal point so the view stays put until the cursor moves.
+    fn zoom_to_window(&mut self) {
+        let Some(output) = self.niri.layout.active_output().cloned() else {
+            return;
+        };
+        let Some(rect) = self
+            .niri
+            .layout
+            .monitor_for_output(&output)
+            .and_then(|mon| mon.active_tile_visual_rectangle())
+        else {
+            return;
+        };
+        let (zoom_cfg, anim_cfg) = {
+            let config = self.niri.config.borrow();
+            (config.zoom, config.animations.zoom.0)
+        };
+        let (level, focal) = fit_rect(rect, output_size(&output), &zoom_cfg);
+
+        if self.niri.tablet_cursor_location.is_none() {
+            let output_loc = self.niri.global_space.output_geometry(&output).unwrap().loc;
+            self.move_cursor(focal + output_loc.to_f64());
+        }
+
+        let clock = self.niri.clock.clone();
+        let Some(state) = self.niri.output_state.get_mut(&output) else {
+            return;
+        };
+        state.zoom.set_focal(focal);
         state.zoom.set_target(level, zoom_cfg.max, clock, anim_cfg);
         self.niri.queue_redraw(&output);
     }
@@ -4875,6 +4922,7 @@ fn allowed_when_locked(action: &Action) -> bool {
             | Action::ZoomOut
             | Action::ZoomReset
             | Action::SetZoom(_)
+            | Action::LocatePointer
             // The screen filter must stay on the lock screen.
             | Action::ToggleInvert
             | Action::ToggleScreenDim
@@ -4895,6 +4943,7 @@ fn allowed_during_screenshot(action: &Action) -> bool {
             | Action::ZoomOut
             | Action::ZoomReset
             | Action::SetZoom(_)
+            | Action::LocatePointer
             | Action::ToggleInvert
             | Action::ToggleScreenDim
             | Action::ScreenDimOn

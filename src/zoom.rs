@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use niri_config::Zoom;
 use smithay::backend::renderer::element::RenderElementStates;
-use smithay::utils::{Logical, Point, Size};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use crate::animation::{Animation, Clock};
 use crate::render_helpers::offscreen::OffscreenData;
@@ -41,6 +41,45 @@ pub fn map_to_screen(
     zoom: f64,
 ) -> Point<f64, Logical> {
     focal + (p - focal).upscale(zoom)
+}
+
+/// Zoom level and focal point that make `rect` (output-local) fill the width of an output of
+/// `size`, as far as the configured maximum allows.
+///
+/// Along each axis the rect is centered on screen when it fits there, else its start edge is
+/// put at the screen edge, so the top of a tall window stays in view.
+pub fn fit_rect(
+    rect: Rectangle<f64, Logical>,
+    size: Size<f64, Logical>,
+    cfg: &Zoom,
+) -> (f64, Point<f64, Logical>) {
+    let center = Point::from((rect.loc.x + rect.size.w / 2., rect.loc.y + rect.size.h / 2.));
+    let level = if rect.size.w > 0. {
+        clamp_zoom(size.w / rect.size.w, cfg)
+    } else {
+        MIN_ZOOM
+    };
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    if !(level > MIN_ZOOM) {
+        return (MIN_ZOOM, clamp_focal(center, size));
+    }
+    let focal = Point::from((
+        fit_axis(rect.loc.x, rect.size.w, size.w, level),
+        fit_axis(rect.loc.y, rect.size.h, size.h, level),
+    ));
+    (level, clamp_focal(focal, size))
+}
+
+/// Focal coordinate that puts the span `[start, start + len]` on screen at `zoom`.
+fn fit_axis(start: f64, len: f64, extent: f64, zoom: f64) -> f64 {
+    if len * zoom <= extent {
+        // Solves map_to_screen(center) == extent / 2.
+        let center = start + len / 2.;
+        (center * zoom - extent / 2.) / (zoom - 1.)
+    } else {
+        // Solves map_to_screen(start) == 0.
+        start * zoom / (zoom - 1.)
+    }
 }
 
 /// Maps an on-screen point back to the output-local point drawn there when zooming around
@@ -365,5 +404,51 @@ mod tests {
             merge_offscreen_states(&outer, None),
             Cow::Borrowed(_)
         ));
+    }
+
+    fn cfg(max: f64) -> Zoom {
+        Zoom { step: 1.0, max }
+    }
+
+    fn on_screen(p: (f64, f64), level: f64, focal: Point<f64, Logical>) -> (f64, f64) {
+        let p = map_to_screen(Point::from(p), focal, level);
+        (p.x, p.y)
+    }
+
+    #[test]
+    fn fit_rect_fills_the_width() {
+        let size = Size::from((1920., 1080.));
+        let rect = Rectangle::new(Point::from((480., 200.)), Size::from((480., 200.)));
+        let (level, focal) = fit_rect(rect, size, &cfg(10.));
+        assert_eq!(level, 4.);
+        let (left, top) = on_screen((480., 200.), level, focal);
+        let (right, bottom) = on_screen((960., 400.), level, focal);
+        assert!(left.abs() < 1e-6 && (right - 1920.).abs() < 1e-6);
+        // Short enough to fit, so it is centered vertically.
+        assert!(((top + bottom) / 2. - 540.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fit_rect_keeps_the_top_of_a_tall_window() {
+        let size = Size::from((1920., 1080.));
+        let rect = Rectangle::new(Point::from((960., 100.)), Size::from((960., 900.)));
+        let (level, focal) = fit_rect(rect, size, &cfg(10.));
+        assert_eq!(level, 2.);
+        let (left, top) = on_screen((960., 100.), level, focal);
+        assert!(left.abs() < 1e-6);
+        assert!(top.abs() < 1e-6);
+    }
+
+    #[test]
+    fn fit_rect_respects_max_and_wide_windows() {
+        let size = Size::from((1920., 1080.));
+        let small = Rectangle::new(Point::from((100., 100.)), Size::from((100., 100.)));
+        let (level, focal) = fit_rect(small, size, &cfg(3.));
+        assert_eq!(level, 3.);
+        let (cx, _) = on_screen((150., 150.), level, focal);
+        assert!((0. ..=1920.).contains(&cx));
+
+        let wide = Rectangle::new(Point::from((0., 0.)), Size::from((1920., 1080.)));
+        assert_eq!(fit_rect(wide, size, &cfg(10.)).0, MIN_ZOOM);
     }
 }

@@ -38,6 +38,17 @@ window-rule {
 
 prefer-no-csd
 
+// Big text for the key list. Inside a mode, Shift+/ (that is, "?") lists only that mode's keys.
+hotkey-overlay {
+    text-size 24
+}
+
+// The find-my-pointer ring (A11Y mode, then P).
+locate-pointer {
+    color "#00f0ff"
+    size 300
+}
+
 // binds {
 //     Mod+Alt+I { toggle-invert; }
 // }
@@ -108,6 +119,8 @@ mode "window" {
         Ctrl+Up    { set-window-height "-80"; }
         Ctrl+Down  { set-window-height "+80"; }
 
+        Shift+Slash { show-hotkey-overlay; }
+
         F     { fullscreen-window; }
         Space { toggle-window-floating; }
         C     { center-column; }
@@ -131,6 +144,9 @@ mode "launch" {
     color "#ff2bd6"
 
     binds {
+        // Lists these keys and stays in the mode, so you can still pick one.
+        Shift+Slash { show-hotkey-overlay; }
+
         T { spawn "alacritty"; }
         G { spawn "ghostty"; }
         B { spawn "brave-origin"; }
@@ -159,6 +175,13 @@ mode "a11y" {
         Plus  { zoom-in; }
         Equal { zoom-in; }
         Minus { zoom-out; }
+
+        // Zoom so the focused window fills the screen width; Escape then zoom-out or 0 resets.
+        Z { zoom-to-window; }
+        "0" { zoom-reset; }
+        // Draw rings around the pointer to find it.
+        P { locate-pointer; }
+        Shift+Slash { show-hotkey-overlay; }
 
         I { toggle-invert; }
         D { toggle-screen-dim; }
