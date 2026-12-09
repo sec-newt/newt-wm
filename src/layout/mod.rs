@@ -84,6 +84,7 @@ pub mod monitor;
 pub mod opening_window;
 pub mod scrolling;
 pub mod shadow;
+pub mod spotlight;
 pub mod tab_indicator;
 pub mod tile;
 pub mod workspace;
@@ -242,6 +243,8 @@ pub trait LayoutElement {
     fn set_activated(&mut self, active: bool);
     fn set_active_in_column(&mut self, active: bool);
     fn set_floating(&mut self, floating: bool);
+    /// Tells the window which scratchpad it's in, for the `in-scratchpad` matcher.
+    fn set_scratchpad(&mut self, _name: Option<&str>) {}
     fn set_bounds(&self, bounds: Size<i32, Logical>);
     fn is_ignoring_opacity_window_rule(&self) -> bool;
 
@@ -5105,6 +5108,8 @@ impl<W: LayoutElement> Layout<W> {
         let _span = tracy_client::span!("Layout::refresh");
 
         self.is_active = is_active;
+
+        self.sync_scratchpad_membership();
 
         let mut ongoing_scrolling_dnd = self.dnd.is_some().then_some(true);
 

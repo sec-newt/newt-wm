@@ -69,7 +69,8 @@ pub use crate::screen_filter::ScreenFilter;
 pub use crate::utils::FloatOrInt;
 use crate::utils::{Flag, MergeWith as _};
 pub use crate::window_rule::{
-    FloatingPosition, PopupsRule, RelativeTo, ResolvedPopupsRules, WindowRule,
+    FloatingPosition, InScratchpad, PopupsRule, RelativeTo, ResolvedPopupsRules, Spotlight,
+    SpotlightRule, WindowRule,
 };
 pub use crate::workspace::{Workspace, WorkspaceLayoutPart};
 pub use crate::zoom::Zoom;
@@ -2116,6 +2117,7 @@ mod tests {
                             is_window_cast_target: None,
                             is_urgent: None,
                             at_startup: None,
+                            in_scratchpad: None,
                         },
                     ],
                     excludes: [
@@ -2135,6 +2137,7 @@ mod tests {
                             is_window_cast_target: None,
                             is_urgent: None,
                             at_startup: None,
+                            in_scratchpad: None,
                         },
                         Match {
                             app_id: None,
@@ -2150,6 +2153,7 @@ mod tests {
                             is_window_cast_target: None,
                             is_urgent: None,
                             at_startup: None,
+                            in_scratchpad: None,
                         },
                     ],
                     default_column_width: None,
@@ -2279,6 +2283,7 @@ mod tests {
                             saturation: None,
                         },
                     },
+                    spotlight: None,
                 },
             ],
             layer_rules: [

@@ -1,3 +1,4 @@
+use knuffel::errors::DecodeError;
 use niri_ipc::ColumnDisplay;
 
 use crate::appearance::{
@@ -83,6 +84,103 @@ pub struct WindowRule {
     pub background_effect: BackgroundEffectRule,
     #[knuffel(child, default)]
     pub popups: PopupsRule,
+    #[knuffel(child)]
+    pub spotlight: Option<SpotlightRule>,
+}
+
+/// Dims (and optionally blurs) the workspace behind a floating window.
+#[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
+pub struct SpotlightRule {
+    /// Turns off a spotlight set by an earlier rule.
+    #[knuffel(child)]
+    pub off: bool,
+    #[knuffel(child, unwrap(argument))]
+    pub dim: Option<FloatOrInt<0, 1>>,
+    #[knuffel(child, unwrap(argument))]
+    pub blur: Option<bool>,
+}
+
+/// A resolved spotlight.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spotlight {
+    /// How dark the workspace behind gets, 0 to 1.
+    pub dim: f64,
+    /// Whether the workspace behind is also blurred (with the `blur {}` settings).
+    pub blur: bool,
+}
+
+impl Default for Spotlight {
+    fn default() -> Self {
+        Self {
+            dim: 0.45,
+            blur: false,
+        }
+    }
+}
+
+impl MergeWith<SpotlightRule> for Option<Spotlight> {
+    fn merge_with(&mut self, part: &SpotlightRule) {
+        if part.off {
+            *self = None;
+            return;
+        }
+        let spotlight = self.get_or_insert_with(Spotlight::default);
+        if let Some(dim) = part.dim {
+            spotlight.dim = dim.0;
+        }
+        if let Some(blur) = part.blur {
+            spotlight.blur = blur;
+        }
+    }
+}
+
+/// The `in-scratchpad` matcher: in any scratchpad (`true`), in none (`false`), or in the named one.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InScratchpad {
+    Any(bool),
+    Named(String),
+}
+
+impl InScratchpad {
+    /// Whether a window in the scratchpad `name` (or in none) matches.
+    pub fn matches(&self, name: Option<&str>) -> bool {
+        match self {
+            InScratchpad::Any(any) => name.is_some() == *any,
+            InScratchpad::Named(want) => name == Some(want.as_str()),
+        }
+    }
+}
+
+impl<S: knuffel::traits::ErrorSpan> knuffel::DecodeScalar<S> for InScratchpad {
+    fn type_check(
+        type_name: &Option<knuffel::span::Spanned<knuffel::ast::TypeName, S>>,
+        ctx: &mut knuffel::decode::Context<S>,
+    ) {
+        if let Some(type_name) = &type_name {
+            ctx.emit_error(DecodeError::unexpected(
+                type_name,
+                "type name",
+                "no type name expected for this node",
+            ));
+        }
+    }
+
+    fn raw_decode(
+        val: &knuffel::span::Spanned<knuffel::ast::Literal, S>,
+        ctx: &mut knuffel::decode::Context<S>,
+    ) -> Result<Self, DecodeError<S>> {
+        match &**val {
+            knuffel::ast::Literal::Bool(b) => Ok(InScratchpad::Any(*b)),
+            knuffel::ast::Literal::String(s) => Ok(InScratchpad::Named(s.to_string())),
+            _ => {
+                ctx.emit_error(DecodeError::unsupported(
+                    val,
+                    "expected true, false or a scratchpad name",
+                ));
+                Ok(InScratchpad::Any(true))
+            }
+        }
+    }
 }
 
 /// Rules for popup surfaces.
@@ -141,6 +239,8 @@ pub struct Match {
     pub is_urgent: Option<bool>,
     #[knuffel(property)]
     pub at_startup: Option<bool>,
+    #[knuffel(property)]
+    pub in_scratchpad: Option<InScratchpad>,
 }
 
 #[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]

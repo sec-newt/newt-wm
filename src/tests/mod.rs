@@ -15,6 +15,7 @@ mod modes;
 mod remove_output;
 mod scratchpad;
 mod screen_filter;
+mod spotlight;
 mod taskbar;
 mod transactions;
 mod visuals;
