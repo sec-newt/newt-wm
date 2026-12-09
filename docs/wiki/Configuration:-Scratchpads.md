@@ -63,6 +63,24 @@ window-rule {
 spawn-at-startup "alacritty" "--class" "scratch-term"
 ```
 
+### Scratchpads as overlays
+
+The [`in-scratchpad`](./Configuration:-Window-Rules.md#in-scratchpad) matcher and the [`spotlight`](./Configuration:-Window-Rules.md#spotlight) rule turn a shown scratchpad into an overlay: the workspace behind it dims and blurs while the scratchpad is shown, and comes back when it hides.
+
+```kdl
+window-rule {
+    match in-scratchpad=true
+
+    spotlight {
+        dim 0.55
+        blur true
+    }
+    focus-ring {
+        active-gradient from="#ff2bd6" via="#a855ff" to="#ff2bd6" angle=135
+    }
+}
+```
+
 ### IPC
 
 - Actions: `niri msg action toggle-scratchpad <NAME>` and `niri msg action move-window-to-scratchpad <NAME> [--id ID]`.

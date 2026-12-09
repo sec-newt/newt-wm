@@ -388,7 +388,7 @@ pub fn set_custom_close_program(renderer: &mut GlesRenderer, src: Option<&str>) 
     }
 }
 
-fn compile_open_program(
+pub fn compile_open_program(
     renderer: &mut GlesRenderer,
     src: &str,
 ) -> Result<ShaderProgram, GlesError> {

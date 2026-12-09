@@ -233,3 +233,25 @@ fn custom_crt_shader_is_used_and_a_broken_one_falls_back() {
     set_custom_crt(&mut f, None);
     assert_eq!(middle(render_middle_column(&mut f)), builtin);
 }
+
+/// The example shaders in docs/newt compile with the real shader preludes.
+#[test]
+fn black_ice_example_shaders_compile() {
+    use crate::render_helpers::shaders::{
+        compile_crt_program, compile_open_program, crt_source_with_body,
+    };
+
+    let mut f = Fixture::new();
+    f.niri_state().backend.headless().add_renderer().unwrap();
+    f.niri_state()
+        .backend
+        .headless()
+        .with_primary_renderer(|renderer| {
+            let crt = include_str!("../../docs/newt/black-ice-crt.glsl");
+            compile_crt_program(renderer, &crt_source_with_body(crt)).unwrap();
+
+            let open = include_str!("../../docs/newt/black-ice-open.glsl");
+            compile_open_program(renderer, open).unwrap();
+        })
+        .unwrap();
+}

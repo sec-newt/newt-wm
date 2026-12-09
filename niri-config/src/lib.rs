@@ -2044,7 +2044,7 @@ mod tests {
                     glow_radius: 3.0,
                     vignette: 0.3,
                     tint: Color {
-                        r: 0.97,
+                        r: 0.96862745,
                         g: 1.0,
                         b: 1.0,
                         a: 1.0,

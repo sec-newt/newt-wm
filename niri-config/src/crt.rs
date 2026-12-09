@@ -85,7 +85,8 @@ impl Default for Crt {
             glow: 0.22,
             glow_radius: 3.,
             vignette: 0.3,
-            tint: Color::new_unpremul(0.97, 1., 1., 1.),
+            // #f7ffff, a faint ice cast.
+            tint: Color::new_unpremul(247. / 255., 1., 1., 1.),
             custom_shader: None,
         }
     }
