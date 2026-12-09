@@ -1,4 +1,4 @@
-use niri_config::ScreenFilter;
+use niri_config::{CrtMode, ScreenFilter};
 
 use crate::render_helpers::RenderTarget;
 use crate::zoom::MIN_ZOOM;
@@ -8,6 +8,7 @@ use crate::zoom::MIN_ZOOM;
 pub struct ScreenFilterState {
     pub invert: bool,
     pub dim: bool,
+    pub crt: CrtMode,
 }
 
 impl ScreenFilterState {
@@ -16,11 +17,12 @@ impl ScreenFilterState {
         Self {
             invert: cfg.invert,
             dim: false,
+            crt: cfg.crt.mode,
         }
     }
 
     pub fn is_active(&self) -> bool {
-        self.invert || self.dim
+        self.invert || self.dim || self.crt != CrtMode::Off
     }
 
     pub fn brightness(&self, cfg: &ScreenFilter) -> f32 {
@@ -31,10 +33,14 @@ impl ScreenFilterState {
         }
     }
 
-    /// Keeps the runtime invert state across a reload unless the config changed `invert`.
+    /// Keeps the runtime invert and CRT states across a reload unless the config changed
+    /// `invert` or `crt { mode }`.
     pub fn on_config_reload(&mut self, old: &ScreenFilter, new: &ScreenFilter) {
         if old.invert != new.invert {
             self.invert = new.invert;
+        }
+        if old.crt.mode != new.crt.mode {
+            self.crt = new.crt.mode;
         }
     }
 }
@@ -66,18 +72,53 @@ mod tests {
         let off = ScreenFilterState {
             invert: false,
             dim: false,
+            crt: CrtMode::Off,
         };
         let inv = ScreenFilterState {
             invert: true,
             dim: false,
+            crt: CrtMode::Off,
+        };
+        let crt = ScreenFilterState {
+            invert: false,
+            dim: false,
+            crt: CrtMode::Flat,
         };
         assert!(!needs_postprocess(RenderTarget::Output, 1.0, &off));
         assert!(needs_postprocess(RenderTarget::Output, 1.0, &inv));
         assert!(needs_postprocess(RenderTarget::Output, 3.0, &off));
         assert!(needs_postprocess(RenderTarget::Output, 3.0, &inv));
         assert!(!needs_postprocess(RenderTarget::Output, f64::NAN, &off));
+        assert!(needs_postprocess(RenderTarget::Output, 1.0, &crt));
         for t in [RenderTarget::Screencast, RenderTarget::ScreenCapture] {
             assert!(!needs_postprocess(t, 3.0, &inv));
+            // Captures never get the CRT either.
+            assert!(!needs_postprocess(t, 1.0, &crt));
         }
+    }
+
+    #[test]
+    fn crt_mode_survives_reload_unless_config_changes_it() {
+        let cfg = ScreenFilter::default();
+        let mut state = ScreenFilterState::from_config(&cfg);
+        assert_eq!(state.crt, CrtMode::Off);
+        assert!(!state.is_active());
+
+        // Toggled on at runtime: an unrelated reload keeps it.
+        state.crt = CrtMode::Curved;
+        assert!(state.is_active());
+        let mut new = cfg.clone();
+        new.dim_brightness = 0.5;
+        state.on_config_reload(&cfg, &new);
+        assert_eq!(state.crt, CrtMode::Curved);
+
+        // A reload that changes `crt { mode }` applies it.
+        let mut flat = new.clone();
+        flat.crt.mode = CrtMode::Flat;
+        state.on_config_reload(&new, &flat);
+        assert_eq!(state.crt, CrtMode::Flat);
+
+        // Starting with a mode in the config starts in that mode.
+        assert_eq!(ScreenFilterState::from_config(&flat).crt, CrtMode::Flat);
     }
 }

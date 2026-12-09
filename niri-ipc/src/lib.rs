@@ -976,6 +976,16 @@ pub enum Action {
     ScreenDimOn {},
     /// Stop dimming the whole screen.
     ScreenDimOff {},
+    /// Cycle the CRT screen effect: flat, then curved, then off.
+    ToggleCrt {},
+    /// Turn off the CRT screen effect.
+    CrtOff {},
+    /// Set the CRT screen effect mode.
+    SetCrtMode {
+        /// Mode to switch to.
+        #[cfg_attr(feature = "clap", arg(value_enum))]
+        mode: CrtMode,
+    },
     /// Toggle dimming the windows that don't have focus.
     ToggleDimInactive {},
     /// Toggle the brief flash on the window that receives keyboard focus.
@@ -1332,6 +1342,20 @@ pub struct LogicalOutput {
     pub scale: f64,
     /// Transform.
     pub transform: Transform,
+}
+
+/// Mode of the CRT screen effect.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub enum CrtMode {
+    /// No CRT effect.
+    Off,
+    /// Scanlines, mask, glow, colour split and vignette on a flat screen.
+    Flat,
+    /// Flat plus barrel curvature.
+    Curved,
 }
 
 /// Output transform, which goes counter-clockwise.

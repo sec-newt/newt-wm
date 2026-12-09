@@ -1,5 +1,5 @@
 use niri_config::binds::Action;
-use niri_config::ScreenFilter;
+use niri_config::{CrtMode, ScreenFilter};
 
 use super::*;
 use crate::screen_filter::ScreenFilterState;
@@ -24,13 +24,14 @@ fn reload_keeps_runtime_invert_unless_config_changes_it() {
     let mut s = ScreenFilterState {
         invert: true,
         dim: false,
+        crt: CrtMode::Off,
     };
     let off = ScreenFilter::default();
     s.on_config_reload(&off, &off);
     assert!(s.invert);
     let on = ScreenFilter {
         invert: true,
-        ..off
+        ..off.clone()
     };
     s.invert = false;
     s.on_config_reload(&off, &on);
@@ -43,11 +44,31 @@ fn brightness_is_one_unless_dimmed() {
     let inverted = ScreenFilterState {
         invert: true,
         dim: false,
+        crt: CrtMode::Off,
     };
     assert_eq!(inverted.brightness(&cfg), 1.0);
     let dimmed = ScreenFilterState {
         invert: false,
         dim: true,
+        crt: CrtMode::Off,
     };
     assert_eq!(dimmed.brightness(&cfg), 0.35);
+}
+
+#[test]
+fn crt_actions_cycle_and_set_mode() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    assert_eq!(f.niri().screen_filter.crt, CrtMode::Off);
+    f.niri_state().do_action(Action::ToggleCrt, false);
+    assert_eq!(f.niri().screen_filter.crt, CrtMode::Flat);
+    f.niri_state().do_action(Action::ToggleCrt, false);
+    assert_eq!(f.niri().screen_filter.crt, CrtMode::Curved);
+    f.niri_state().do_action(Action::ToggleCrt, false);
+    assert_eq!(f.niri().screen_filter.crt, CrtMode::Off);
+    f.niri_state()
+        .do_action(Action::SetCrtMode(CrtMode::Curved), false);
+    assert_eq!(f.niri().screen_filter.crt, CrtMode::Curved);
+    f.niri_state().do_action(Action::CrtOff, false);
+    assert_eq!(f.niri().screen_filter.crt, CrtMode::Off);
 }
