@@ -72,3 +72,99 @@ fn crt_actions_cycle_and_set_mode() {
     f.niri_state().do_action(Action::CrtOff, false);
     assert_eq!(f.niri().screen_filter.crt, CrtMode::Off);
 }
+
+/// Draws the output for display with the software GL renderer and returns one column of
+/// pixels down the middle of the screen as RGBA.
+fn render_middle_column(f: &mut Fixture) -> Vec<[u8; 4]> {
+    use smithay::backend::allocator::Fourcc;
+    use smithay::utils::{Scale, Transform};
+
+    use crate::render_helpers::{render_to_vec, RenderCtx, RenderTarget};
+
+    let output = f.niri_output(1);
+    let state = f.niri_state();
+    let niri = &state.niri;
+    let size = output.current_mode().unwrap().size;
+    state
+        .backend
+        .headless()
+        .with_primary_renderer(|renderer| {
+            let ctx = RenderCtx {
+                renderer,
+                target: RenderTarget::Output,
+                xray: None,
+                display_aids: true,
+            };
+            let elements = niri.render_for_display_to_vec(ctx, &output, false);
+            assert!(!elements.is_empty());
+            let pixels = render_to_vec(
+                renderer,
+                size,
+                Scale::from(1.),
+                Transform::Normal,
+                Fourcc::Abgr8888,
+                elements.iter().rev(),
+            )
+            .unwrap();
+            let x = size.w as usize / 2;
+            (0..size.h as usize)
+                .map(|y| {
+                    let i = (y * size.w as usize + x) * 4;
+                    [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+                })
+                .collect()
+        })
+        .unwrap()
+}
+
+#[test]
+fn crt_shader_compiles_and_draws_scanlines() {
+    // Nothing on screen but the background.
+    let mut config = niri_config::Config::default();
+    config.hotkey_overlay.skip_at_startup = true;
+    let mut f = Fixture::with_config(config);
+    f.niri_state().backend.headless().add_renderer().unwrap();
+    f.add_output(1, (320, 240));
+
+    let plain = render_middle_column(&mut f);
+    // Without the CRT a flat background is the same on every row.
+    let mid = plain.len() / 2;
+    assert!(plain[mid - 6..mid + 6].windows(2).all(|w| w[0] == w[1]));
+    assert_ne!(
+        plain[mid],
+        [0, 0, 0, 255],
+        "test needs a background that isn't black"
+    );
+
+    f.niri_state()
+        .do_action(Action::SetCrtMode(CrtMode::Flat), false);
+    let crt = f
+        .niri_state()
+        .backend
+        .headless()
+        .with_primary_renderer(|r| {
+            crate::render_helpers::shaders::Shaders::get(r)
+                .crt
+                .is_some()
+        })
+        .unwrap();
+    assert!(crt, "the built-in CRT shader failed to compile");
+
+    let flat = render_middle_column(&mut f);
+    // Scanlines: rows near the middle now vary, repeating every `scanline-spacing` (3) px.
+    let near = |a: [u8; 4], b: [u8; 4]| (0..3).all(|i| a[i].abs_diff(b[i]) <= 1);
+    let rows = &flat[mid - 6..mid + 6];
+    assert!(rows.windows(2).any(|w| !near(w[0], w[1])), "{rows:?}");
+    assert!(rows.windows(4).all(|w| near(w[0], w[3])), "{rows:?}");
+
+    // Curved: the corners are outside the glass and go black.
+    f.niri_state()
+        .do_action(Action::SetCrtMode(CrtMode::Curved), false);
+    let curved = render_middle_column(&mut f);
+    assert_eq!(curved[0], [0, 0, 0, 255]);
+    assert_eq!(*curved.last().unwrap(), [0, 0, 0, 255]);
+
+    // Off again: back to the plain image.
+    f.niri_state().do_action(Action::CrtOff, false);
+    assert_eq!(render_middle_column(&mut f), plain);
+}

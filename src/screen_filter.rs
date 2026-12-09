@@ -1,4 +1,6 @@
-use niri_config::{CrtMode, ScreenFilter};
+use niri_config::{Crt, CrtMode, ScreenFilter};
+use smithay::backend::renderer::gles::Uniform;
+use smithay::utils::{Physical, Size};
 
 use crate::render_helpers::RenderTarget;
 use crate::zoom::MIN_ZOOM;
@@ -63,8 +65,78 @@ pub fn needs_postprocess(target: RenderTarget, zoom: f64, filter: &ScreenFilterS
     target == RenderTarget::Output && (zoom > MIN_ZOOM || filter.is_active())
 }
 
+/// Everything that decides how the filter draws the offscreen texture.
+///
+/// When it changes, the whole output is redrawn, since the contents didn't change but how they
+/// look did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilterKey {
+    pub invert: bool,
+    pub brightness: f32,
+    pub crt: CrtMode,
+    /// CRT settings, only while the CRT is on, so editing them with it off redraws nothing.
+    pub crt_settings: Option<Crt>,
+    /// Framebuffer size, which the CRT pattern is laid out on.
+    pub screen_px: Size<i32, Physical>,
+}
+
+impl FilterKey {
+    pub fn new(
+        filter: &ScreenFilterState,
+        cfg: &ScreenFilter,
+        screen_px: Size<i32, Physical>,
+    ) -> Self {
+        let crt_on = filter.crt != CrtMode::Off;
+        Self {
+            invert: filter.invert,
+            brightness: filter.brightness(cfg),
+            crt: filter.crt,
+            crt_settings: crt_on.then(|| cfg.crt.clone()),
+            screen_px: if crt_on { screen_px } else { Size::default() },
+        }
+    }
+}
+
+/// Uniforms for the plain screen filter (`screen_filter.frag`).
+pub fn filter_uniforms(key: &FilterKey) -> Vec<Uniform<'static>> {
+    vec![
+        Uniform::new("invert", if key.invert { 1.0_f32 } else { 0.0 }),
+        Uniform::new("brightness", key.brightness),
+    ]
+}
+
+/// Uniforms for the CRT shader (`crt.frag`): the filter's plus the CRT settings.
+///
+/// The flat mode is the curved one with no curvature.
+pub fn crt_uniforms(key: &FilterKey, crt: &Crt) -> Vec<Uniform<'static>> {
+    let curve = if key.crt == CrtMode::Curved {
+        crt.curve as f32
+    } else {
+        0.0
+    };
+    let mut uniforms = filter_uniforms(key);
+    uniforms.extend([
+        Uniform::new(
+            "screen_px",
+            (key.screen_px.w.max(1) as f32, key.screen_px.h.max(1) as f32),
+        ),
+        Uniform::new("curve", curve),
+        Uniform::new("scanlines", crt.scanlines as f32),
+        Uniform::new("scan_px", crt.scanline_spacing.max(1.) as f32),
+        Uniform::new("mask", crt.mask as f32),
+        Uniform::new("chroma", crt.chroma as f32),
+        Uniform::new("glow", crt.glow as f32),
+        Uniform::new("glow_px", crt.glow_radius as f32),
+        Uniform::new("vignette", crt.vignette as f32),
+        Uniform::new("crt_tint", (crt.tint.r, crt.tint.g, crt.tint.b)),
+    ]);
+    uniforms
+}
+
 #[cfg(test)]
 mod tests {
+    use smithay::backend::renderer::gles::UniformValue;
+
     use super::*;
 
     #[test]
@@ -120,5 +192,61 @@ mod tests {
 
         // Starting with a mode in the config starts in that mode.
         assert_eq!(ScreenFilterState::from_config(&flat).crt, CrtMode::Flat);
+    }
+
+    #[test]
+    fn filter_key_ignores_crt_settings_while_crt_is_off() {
+        let size = Size::from((1920, 1080));
+        let mut cfg = ScreenFilter::default();
+        let mut state = ScreenFilterState::from_config(&cfg);
+        let off = FilterKey::new(&state, &cfg, size);
+
+        // Editing CRT settings with the CRT off doesn't redraw.
+        cfg.crt.scanlines = 0.5;
+        assert_eq!(FilterKey::new(&state, &cfg, Size::from((800, 600))), off);
+
+        // Turning it on does, and so does any setting while it's on.
+        state.crt = CrtMode::Flat;
+        let flat = FilterKey::new(&state, &cfg, size);
+        assert_ne!(flat, off);
+        cfg.crt.glow = 0.9;
+        assert_ne!(FilterKey::new(&state, &cfg, size), flat);
+
+        // So does the mode alone and the screen size.
+        let mut curved_state = state;
+        curved_state.crt = CrtMode::Curved;
+        assert_ne!(
+            FilterKey::new(&curved_state, &cfg, size),
+            FilterKey::new(&state, &cfg, size)
+        );
+        assert_ne!(
+            FilterKey::new(&state, &cfg, Size::from((800, 600))),
+            FilterKey::new(&state, &cfg, size)
+        );
+    }
+
+    #[test]
+    fn crt_uniforms_flatten_the_flat_mode() {
+        let cfg = ScreenFilter::default();
+        let size = Size::from((1920, 1080));
+        let curve_of = |mode| {
+            let state = ScreenFilterState {
+                invert: false,
+                dim: false,
+                crt: mode,
+            };
+            let key = FilterKey::new(&state, &cfg, size);
+            let uniforms = crt_uniforms(&key, &cfg.crt);
+            let u = uniforms.iter().find(|u| u.name == "curve").unwrap();
+            format!("{:?}", u.value)
+        };
+        assert_eq!(
+            curve_of(CrtMode::Flat),
+            format!("{:?}", UniformValue::_1f(0.0))
+        );
+        assert_eq!(
+            curve_of(CrtMode::Curved),
+            format!("{:?}", UniformValue::_1f(cfg.crt.curve as f32))
+        );
     }
 }

@@ -31,7 +31,7 @@ use smithay::backend::renderer::element::{
     default_primary_scanout_output_compare, Element, Id, Kind, PrimaryScanoutOutput, RenderElement,
     RenderElementStates,
 };
-use smithay::backend::renderer::gles::{GlesRenderer, Uniform};
+use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::sync::SyncPoint;
 use smithay::backend::renderer::Color32F;
 use smithay::desktop::utils::{
@@ -164,7 +164,10 @@ use crate::render_helpers::{
     encompassing_geo, render_to_dmabuf, render_to_encompassing_texture, render_to_shm,
     render_to_texture, render_to_vec, shaders, RenderCtx, RenderTarget,
 };
-use crate::screen_filter::{needs_postprocess, ScreenFilterState, VisualsOverride};
+use crate::screen_filter::{
+    crt_uniforms, filter_uniforms, needs_postprocess, FilterKey, ScreenFilterState,
+    VisualsOverride,
+};
 #[cfg(feature = "xdp-gnome-screencast")]
 use crate::screencasting::Screencasting;
 use crate::ui::config_error_notification::ConfigErrorNotification;
@@ -480,7 +483,7 @@ pub struct OutputState {
     /// Screen filter (`invert`, `brightness`) the last post-processed render was drawn with.
     ///
     /// The filter changes nothing in the offscreen contents, so a change has to damage it.
-    pub screen_filter_drawn: Cell<Option<(bool, f32)>>,
+    pub screen_filter_drawn: RefCell<Option<FilterKey>>,
     /// Last sequence received in a vblank event.
     pub last_drm_sequence: Option<u32>,
     pub vblank_throttle: VBlankThrottle,
@@ -2961,7 +2964,7 @@ impl Niri {
             zoom: OutputZoom::new(),
             zoom_offscreen: OffscreenBuffer::default(),
             zoom_offscreen_data: RefCell::new(None),
-            screen_filter_drawn: Cell::new(None),
+            screen_filter_drawn: RefCell::new(None),
             frame_clock: FrameClock::new(refresh_interval, vrr),
             last_drm_sequence: None,
             vblank_throttle: VBlankThrottle::new(self.event_loop.clone(), name.connector.clone()),
@@ -4417,18 +4420,45 @@ impl Niri {
 
         let filter = self.screen_filter;
         let program = if filter.is_active() {
-            let program = shaders::Shaders::get(gles.renderer).screen_filter.clone();
-            static WARNED: AtomicBool = AtomicBool::new(false);
-            if program.is_none() && !WARNED.swap(true, Ordering::Relaxed) {
-                warn!("screen filter shader is unavailable, rendering unfiltered");
-            }
-            program
+            let config = self.config.borrow();
+            // The framebuffer size, before the output transform: what gl_FragCoord counts in.
+            let screen_px = output
+                .current_mode()
+                .map(|mode| mode.size)
+                .unwrap_or_else(|| output_geo.size);
+            let key = FilterKey::new(&filter, &config.screen_filter, screen_px);
+            let shaders = shaders::Shaders::get(gles.renderer);
+
+            static WARNED_CRT: AtomicBool = AtomicBool::new(false);
+            let crt = match &key.crt_settings {
+                Some(settings) => match shaders.crt.clone() {
+                    Some(program) => Some((program, crt_uniforms(&key, settings))),
+                    None => {
+                        if !WARNED_CRT.swap(true, Ordering::Relaxed) {
+                            warn!("CRT shader is unavailable, drawing the screen filter only");
+                        }
+                        None
+                    }
+                },
+                None => None,
+            };
+
+            let program = crt.map(|(p, u)| (p, u, true)).or_else(|| {
+                let program = shaders.screen_filter.clone();
+                static WARNED: AtomicBool = AtomicBool::new(false);
+                if program.is_none() && !WARNED.swap(true, Ordering::Relaxed) {
+                    warn!("screen filter shader is unavailable, rendering unfiltered");
+                }
+                program.map(|p| (p, filter_uniforms(&key), false))
+            });
+            program.map(|program| (key, program))
         } else {
             None
         };
-        let brightness = filter.brightness(&self.config.borrow().screen_filter);
-        let drawn = program.as_ref().map(|_| (filter.invert, brightness));
-        if state.screen_filter_drawn.replace(drawn) != drawn {
+
+        let drawn = program.as_ref().map(|(key, _)| key.clone());
+        if *state.screen_filter_drawn.borrow() != drawn {
+            state.screen_filter_drawn.replace(drawn);
             state.zoom_offscreen.damage_all();
         }
 
@@ -4439,12 +4469,13 @@ impl Niri {
             Ok((mut elem, _sync, data)) => {
                 state.zoom_offscreen_data.replace(Some(data));
 
-                if let Some(program) = program {
-                    let uniforms = vec![
-                        Uniform::new("invert", if filter.invert { 1.0_f32 } else { 0.0 }),
-                        Uniform::new("brightness", brightness),
-                    ];
+                if let Some((_, (program, uniforms, spread))) = program {
                     elem = elem.with_program(program, uniforms);
+                    // The CRT moves, blurs and splits pixels, so a change anywhere reaches
+                    // further than its own rectangle.
+                    if spread {
+                        elem = elem.with_spread_damage();
+                    }
                 }
 
                 // Written so that a NaN level also skips zooming.

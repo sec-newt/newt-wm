@@ -18,6 +18,8 @@ pub struct Shaders {
     pub resize: Option<ShaderProgram>,
     pub gradient_fade: Option<GlesTexProgram>,
     pub screen_filter: Option<GlesTexProgram>,
+    /// The CRT screen effect; also does the screen filter's invert and dim.
+    pub crt: Option<GlesTexProgram>,
     pub blur: Option<BlurProgram>,
     pub custom_resize: RefCell<Option<ShaderProgram>>,
     pub custom_close: RefCell<Option<ShaderProgram>>,
@@ -31,6 +33,34 @@ pub enum ProgramType {
     Resize,
     Close,
     Open,
+}
+
+/// Uniforms of the CRT shader, besides the texture ones Smithay provides.
+pub const CRT_UNIFORMS: &[(&str, UniformType)] = &[
+    ("invert", UniformType::_1f),
+    ("brightness", UniformType::_1f),
+    ("screen_px", UniformType::_2f),
+    ("curve", UniformType::_1f),
+    ("scanlines", UniformType::_1f),
+    ("scan_px", UniformType::_1f),
+    ("mask", UniformType::_1f),
+    ("chroma", UniformType::_1f),
+    ("glow", UniformType::_1f),
+    ("glow_px", UniformType::_1f),
+    ("vignette", UniformType::_1f),
+    ("crt_tint", UniformType::_3f),
+];
+
+/// Compiles a CRT shader: the built-in `crt.frag` or one with a custom look.
+pub fn compile_crt_program(
+    renderer: &mut GlesRenderer,
+    src: &str,
+) -> Result<GlesTexProgram, GlesError> {
+    let uniforms: Vec<_> = CRT_UNIFORMS
+        .iter()
+        .map(|(name, ty)| UniformName::new(*name, *ty))
+        .collect();
+    renderer.compile_custom_texture_shader(src, &uniforms)
 }
 
 impl Shaders {
@@ -156,6 +186,12 @@ impl Shaders {
             })
             .ok();
 
+        let crt = compile_crt_program(renderer, include_str!("crt.frag"))
+            .map_err(|err| {
+                warn!("error compiling CRT shader: {err:?}");
+            })
+            .ok();
+
         let blur = BlurProgram::compile(renderer)
             .map_err(|err| {
                 warn!("error compiling blur shaders: {err:?}");
@@ -170,6 +206,7 @@ impl Shaders {
             resize,
             gradient_fade,
             screen_filter,
+            crt,
             blur,
             custom_resize: RefCell::new(None),
             custom_close: RefCell::new(None),
