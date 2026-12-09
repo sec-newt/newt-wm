@@ -106,5 +106,6 @@ Focus sentences still follow `announce-focus`.
 ### Limits
 
 `newt-speak` reads the config file newt-wm started with.
-If you switch newt-wm to a different file while it runs (`niri msg action load-config-file`), restart `newt-speak` to follow it.
+If you switch newt-wm to a different file while it runs (`niri msg action load-config-file`), restart `newt-speak` with the new file's full path, for example `newt-speak -c /home/you/.config/niri/other.kdl`.
+A plain restart still reads the file newt-wm started with.
 Edits to the same file are picked up straight away.

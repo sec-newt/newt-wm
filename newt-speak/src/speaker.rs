@@ -94,6 +94,8 @@ impl Speaker for SpeechDispatcher {
 pub struct CommandSpeaker {
     command: Option<String>,
     child: Option<Child>,
+    /// What this speaker wrote to the pid file, so it only removes its own record.
+    record: Option<String>,
 }
 
 impl CommandSpeaker {
@@ -101,6 +103,7 @@ impl CommandSpeaker {
         Self {
             command: speech.command.clone(),
             child: None,
+            record: None,
         }
     }
 
@@ -113,12 +116,17 @@ impl CommandSpeaker {
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
-            Self::remove_pid_file();
+            self.remove_own_record();
         }
     }
 
-    fn remove_pid_file() {
-        if let Some(path) = Self::pid_file() {
+    /// Removes the pid file if it still holds this speaker's record. Another newt-speak may have
+    /// started a newer program since, and `newt-speak stop` needs that one's record.
+    fn remove_own_record(&mut self) {
+        let (Some(record), Some(path)) = (self.record.take(), Self::pid_file()) else {
+            return;
+        };
+        if fs::read_to_string(&path).is_ok_and(|content| content == record) {
             let _ = fs::remove_file(path);
         }
     }
@@ -177,7 +185,10 @@ impl Speaker for CommandSpeaker {
                 if let (Some(path), Some(start)) =
                     (Self::pid_file(), process_start_time(child.id()))
                 {
-                    let _ = fs::write(path, format!("{} {start}", child.id()));
+                    let record = format!("{} {start}", child.id());
+                    if fs::write(path, &record).is_ok() {
+                        self.record = Some(record);
+                    }
                 }
                 self.child = Some(child);
             }
@@ -192,7 +203,7 @@ impl Speaker for CommandSpeaker {
     fn finish(&mut self) {
         if let Some(mut child) = self.child.take() {
             let _ = child.wait();
-            Self::remove_pid_file();
+            self.remove_own_record();
         }
     }
 }

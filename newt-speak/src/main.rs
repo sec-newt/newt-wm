@@ -231,6 +231,15 @@ impl Daemon {
         now: Instant,
         speaker: &mut dyn Speaker,
     ) {
+        // Window updates for a switch can trail it; each one gives the workspace sentence
+        // another moment, so its window count includes them.
+        let window_update = matches!(
+            event,
+            Event::WindowsChanged { .. } | Event::WindowOpenedOrChanged { .. }
+        );
+        if let (true, Some((_, at))) = (window_update, &mut self.pending_workspace) {
+            *at = (*at).max(now + WORKSPACE_SETTLE);
+        }
         for announcement in self.announcer.handle(event, &self.speech, ctx) {
             match announcement {
                 Announcement::Status(text) => speaker.say(Priority::Message, &text),
@@ -252,8 +261,8 @@ impl Daemon {
         focus.into_iter().chain(workspace).min()
     }
 
-    /// Speaks waiting sentences once their time comes: the workspace if it still has focus, then
-    /// the focus sentence if that window still has focus and focus announcements are still on.
+    /// Speaks waiting sentences once their time comes: the workspace if it still has focus and
+    /// workspace announcements are still on, then the focus sentence if that window still has focus and focus announcements are still on.
     /// `focus_on` is asked only when a focus sentence is due.
     pub fn tick(
         &mut self,
@@ -263,7 +272,8 @@ impl Daemon {
     ) {
         if self.pending_workspace.is_some_and(|(_, at)| now >= at) {
             let (id, _) = self.pending_workspace.take().unwrap();
-            if self.announcer.focused_workspace_id() == Some(id) {
+            let wanted = !self.speech.off && self.speech.announce_workspace;
+            if wanted && self.announcer.focused_workspace_id() == Some(id) {
                 if let Some(text) = self.announcer.workspace_text(id) {
                     speaker.say(Priority::Message, &text);
                 }
@@ -486,6 +496,82 @@ mod tests {
             rec.0,
             [(Priority::Message, "Workspace 2, 2 windows".to_owned())]
         );
+    }
+
+    #[test]
+    fn workspace_count_waits_for_a_late_window_update() {
+        let mut d = Daemon::new(Speech::default());
+        let mut rec = Recorder::default();
+        let ctx = Context::default();
+        let t0 = Instant::now();
+        let workspaces = vec![workspace(1, 1, true), workspace(2, 2, false)];
+        d.on_event(Event::WorkspacesChanged { workspaces }, ctx, t0, &mut rec);
+        let mut moved = window(1, "alpha");
+        let mut other = window(2, "beta");
+        other.workspace_id = Some(2);
+        let windows = vec![moved.clone(), other.clone()];
+        d.on_event(Event::WindowsChanged { windows }, ctx, t0, &mut rec);
+
+        let e = Event::WorkspaceActivated {
+            id: 2,
+            focused: true,
+        };
+        d.on_event(e, ctx, t0, &mut rec);
+        // Another window update arrives just before the deadline...
+        let t1 = t0 + WORKSPACE_SETTLE - Duration::from_millis(1);
+        let e = Event::WindowOpenedOrChanged { window: other };
+        d.on_event(e, ctx, t1, &mut rec);
+        d.tick(t0 + WORKSPACE_SETTLE, |_| true, &mut rec);
+        assert!(rec.0.is_empty());
+        // ...and the moved window's own update comes after the first deadline.
+        moved.workspace_id = Some(2);
+        let t2 = t0 + WORKSPACE_SETTLE + Duration::from_millis(5);
+        let e = Event::WindowOpenedOrChanged { window: moved };
+        d.on_event(e, ctx, t2, &mut rec);
+        d.tick(t2 + WORKSPACE_SETTLE, |_| true, &mut rec);
+        assert_eq!(
+            rec.0,
+            [(Priority::Message, "Workspace 2, 2 windows".to_owned())]
+        );
+    }
+
+    #[test]
+    fn workspace_switch_without_moves_is_spoken_after_the_settle() {
+        let mut d = Daemon::new(Speech::default());
+        let mut rec = Recorder::default();
+        let ctx = Context::default();
+        let t0 = Instant::now();
+        let workspaces = vec![workspace(1, 1, true), workspace(2, 2, false)];
+        d.on_event(Event::WorkspacesChanged { workspaces }, ctx, t0, &mut rec);
+        let e = Event::WorkspaceActivated {
+            id: 2,
+            focused: true,
+        };
+        d.on_event(e, ctx, t0, &mut rec);
+        assert_eq!(d.next_deadline(), Some(t0 + WORKSPACE_SETTLE));
+        d.tick(t0 + WORKSPACE_SETTLE, |_| true, &mut rec);
+        assert_eq!(rec.0, [(Priority::Message, "Workspace 2".to_owned())]);
+    }
+
+    #[test]
+    fn waiting_workspace_is_dropped_when_workspace_speech_turns_off() {
+        let mut d = Daemon::new(Speech::default());
+        let mut rec = Recorder::default();
+        let ctx = Context::default();
+        let t0 = Instant::now();
+        let workspaces = vec![workspace(1, 1, true), workspace(2, 2, false)];
+        d.on_event(Event::WorkspacesChanged { workspaces }, ctx, t0, &mut rec);
+        let e = Event::WorkspaceActivated {
+            id: 2,
+            focused: true,
+        };
+        d.on_event(e, ctx, t0, &mut rec);
+        d.set_speech(Speech {
+            announce_workspace: false,
+            ..Speech::default()
+        });
+        d.tick(t0 + WORKSPACE_SETTLE, |_| true, &mut rec);
+        assert!(rec.0.is_empty());
     }
 
     #[test]
