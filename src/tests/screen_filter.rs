@@ -168,3 +168,68 @@ fn crt_shader_compiles_and_draws_scanlines() {
     f.niri_state().do_action(Action::CrtOff, false);
     assert_eq!(render_middle_column(&mut f), plain);
 }
+
+/// Sets the CRT `custom-shader` setting and loads it, as a config reload would.
+fn set_custom_crt(f: &mut Fixture, setting: Option<&str>) {
+    let state = f.niri_state();
+    state
+        .niri
+        .config
+        .borrow_mut()
+        .screen_filter
+        .crt
+        .custom_shader = setting.map(String::from);
+    let niri = &mut state.niri;
+    state
+        .backend
+        .headless()
+        .with_primary_renderer(|renderer| niri.load_custom_crt(renderer))
+        .unwrap();
+}
+
+#[test]
+fn custom_crt_shader_is_used_and_a_broken_one_falls_back() {
+    let mut config = niri_config::Config::default();
+    config.hotkey_overlay.skip_at_startup = true;
+    let mut f = Fixture::with_config(config);
+    f.niri_state().backend.headless().add_renderer().unwrap();
+    f.add_output(1, (320, 240));
+    f.niri_state()
+        .do_action(Action::SetCrtMode(CrtMode::Flat), false);
+    // Only the middle of the screen is compared: the error notification slides in at the top.
+    let middle = |col: Vec<[u8; 4]>| col[60..180].to_vec();
+    let builtin = middle(render_middle_column(&mut f));
+    let mid = 60;
+
+    // A custom look that keeps only green, through newt_sample.
+    set_custom_crt(
+        &mut f,
+        Some(
+            "vec4 newt_crt(vec2 screen_uv, vec2 screen_px) {\n\
+                 vec4 c = newt_sample(screen_uv);\n\
+                 return vec4(0.0, c.g, 0.0, c.a);\n\
+             }",
+        ),
+    );
+    let green = middle(render_middle_column(&mut f));
+    assert_eq!(green[mid][0], 0);
+    assert_eq!(green[mid][2], 0);
+    assert!(green[mid][1] > 0);
+    assert!(!f.niri().config_error_notification.is_shown());
+
+    // A broken one keeps the built-in look and tells the user.
+    set_custom_crt(
+        &mut f,
+        Some("vec4 newt_crt(vec2 a, vec2 b) { syntax error }"),
+    );
+    assert_eq!(middle(render_middle_column(&mut f)), builtin);
+    assert!(f.niri().config_error_notification.is_shown());
+
+    // So does a file that isn't there.
+    set_custom_crt(&mut f, Some("/nonexistent/crt.glsl"));
+    assert_eq!(middle(render_middle_column(&mut f)), builtin);
+
+    // Clearing the setting goes back to the built-in look.
+    set_custom_crt(&mut f, None);
+    assert_eq!(middle(render_middle_column(&mut f)), builtin);
+}

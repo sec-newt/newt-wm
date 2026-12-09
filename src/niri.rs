@@ -165,8 +165,7 @@ use crate::render_helpers::{
     render_to_texture, render_to_vec, shaders, RenderCtx, RenderTarget,
 };
 use crate::screen_filter::{
-    crt_uniforms, filter_uniforms, needs_postprocess, FilterKey, ScreenFilterState,
-    VisualsOverride,
+    crt_uniforms, filter_uniforms, needs_postprocess, FilterKey, ScreenFilterState, VisualsOverride,
 };
 #[cfg(feature = "xdp-gnome-screencast")]
 use crate::screencasting::Screencasting;
@@ -1674,6 +1673,12 @@ impl State {
             .screen_filter
             .on_config_reload(&old_config.screen_filter, &config.screen_filter);
 
+        // A custom CRT shader file can change without its setting changing, so any reload with
+        // one set re-reads it.
+        let crt_shader_changed = config.screen_filter.crt.custom_shader
+            != old_config.screen_filter.crt.custom_shader
+            || config.screen_filter.crt.custom_shader.is_some();
+
         *old_config = config;
 
         if let Some(outputs) = preserved_output_config {
@@ -1736,6 +1741,13 @@ impl State {
 
         if shaders_changed {
             self.niri.update_shaders();
+        }
+
+        if crt_shader_changed {
+            let niri = &mut self.niri;
+            self.backend.with_primary_renderer(|renderer| {
+                niri.load_custom_crt(renderer);
+            });
         }
 
         if cursor_inactivity_timeout_changed {
@@ -4289,6 +4301,35 @@ impl Niri {
         }
     }
 
+    /// Compiles the CRT `custom-shader` from the config, or clears it when unset.
+    ///
+    /// Any problem keeps the built-in look and shows an error notification.
+    pub fn load_custom_crt(&mut self, renderer: &mut GlesRenderer) {
+        let setting = self.config.borrow().screen_filter.crt.custom_shader.clone();
+        let res = match setting.as_deref().map(crate::screen_filter::load_crt_body) {
+            None => shaders::set_custom_crt_program(renderer, None),
+            Some(Ok(body)) => shaders::set_custom_crt_program(renderer, Some(&body)),
+            Some(Err(err)) => {
+                shaders::set_custom_crt_program(renderer, None).ok();
+                Err(err)
+            }
+        };
+
+        if let Err(err) = res {
+            warn!("CRT custom-shader not used: {err}");
+            self.config_error_notification.show_error(format!(
+                "The CRT custom-shader didn't load ({err}), using the built-in look. \
+                 The niri log has details."
+            ));
+        }
+
+        // The program changed without the config key changing, so redraw from scratch.
+        for state in self.output_state.values() {
+            state.screen_filter_drawn.replace(None);
+        }
+        self.queue_redraw_all();
+    }
+
     pub fn update_shaders(&mut self) {
         self.layout.update_shaders();
 
@@ -4431,7 +4472,8 @@ impl Niri {
 
             static WARNED_CRT: AtomicBool = AtomicBool::new(false);
             let crt = match &key.crt_settings {
-                Some(settings) => match shaders.crt.clone() {
+                Some(settings) => match shaders.custom_crt.borrow().clone().or(shaders.crt.clone())
+                {
                     Some(program) => Some((program, crt_uniforms(&key, settings))),
                     None => {
                         if !WARNED_CRT.swap(true, Ordering::Relaxed) {

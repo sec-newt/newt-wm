@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use niri_config::{Crt, CrtMode, ScreenFilter};
 use smithay::backend::renderer::gles::Uniform;
 use smithay::utils::{Physical, Size};
@@ -63,6 +65,29 @@ pub struct VisualsOverride {
 pub fn needs_postprocess(target: RenderTarget, zoom: f64, filter: &ScreenFilterState) -> bool {
     // A NaN level compares false, so it doesn't count as zoomed.
     target == RenderTarget::Output && (zoom > MIN_ZOOM || filter.is_active())
+}
+
+/// The GLSL of a CRT `custom-shader` setting.
+///
+/// The setting is either the source itself (anything mentioning `newt_crt`) or a path to a file,
+/// absolute or starting with `~`.
+pub fn load_crt_body(setting: &str) -> Result<String, String> {
+    if setting.contains("newt_crt") {
+        return Ok(setting.to_owned());
+    }
+
+    let path = Path::new(setting.trim());
+    let path = match crate::utils::expand_home(path) {
+        Ok(Some(expanded)) => expanded,
+        Ok(None) => path.to_owned(),
+        Err(err) => return Err(format!("{err:#}")),
+    };
+    if !path.is_absolute() {
+        return Err(format!(
+            "custom-shader path {path:?} must be absolute or start with ~"
+        ));
+    }
+    std::fs::read_to_string(&path).map_err(|err| format!("can't read {path:?}: {err}"))
 }
 
 /// Everything that decides how the filter draws the offscreen texture.
@@ -248,5 +273,42 @@ mod tests {
             curve_of(CrtMode::Curved),
             format!("{:?}", UniformValue::_1f(cfg.crt.curve as f32))
         );
+    }
+
+    #[test]
+    fn crt_body_is_inline_source_or_a_file() {
+        let inline = "vec4 newt_crt(vec2 uv, vec2 px) { return newt_sample(uv); }";
+        assert_eq!(load_crt_body(inline).unwrap(), inline);
+
+        let dir = std::env::temp_dir().join(format!("newt-crt-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("look.glsl");
+        std::fs::write(&file, "// from a file").unwrap();
+        assert_eq!(
+            load_crt_body(file.to_str().unwrap()).unwrap(),
+            "// from a file"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert!(load_crt_body("shaders/look.glsl")
+            .unwrap_err()
+            .contains("must be absolute"));
+        assert!(load_crt_body("/nonexistent/look.glsl")
+            .unwrap_err()
+            .contains("can't read"));
+    }
+
+    #[test]
+    fn custom_crt_body_replaces_only_the_look() {
+        use crate::render_helpers::shaders::crt_source_with_body;
+
+        let src = crt_source_with_body("vec4 newt_crt(vec2 a, vec2 b) { return vec4(1.0); }");
+        // The user's look is in, the built-in one is out.
+        assert!(src.contains("return vec4(1.0);"));
+        assert!(!src.contains("Phosphor glow"));
+        // The prelude and the accessibility epilogue stay.
+        assert!(src.contains("vec4 newt_sample(vec2 screen_uv)"));
+        assert!(src.contains("color.rgb = color.rgb * brightness;"));
+        assert!(src.contains("vec3(color.a) - color.rgb"));
     }
 }

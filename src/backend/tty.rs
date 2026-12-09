@@ -846,6 +846,7 @@ impl Tty {
             drop(config);
 
             niri.update_shaders();
+            niri.load_custom_crt(gles_renderer);
 
             // Create the dmabuf global.
             let primary_formats = renderer.dmabuf_formats();

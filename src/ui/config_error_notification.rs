@@ -32,6 +32,10 @@ pub struct ConfigErrorNotification {
     // notification.
     created_path: Option<PathBuf>,
 
+    // If set (and created_path isn't), this replaces the config error text, for problems found
+    // after the config parsed fine, like a custom shader that doesn't compile.
+    message: Option<String>,
+
     clock: Clock,
     config: Rc<RefCell<Config>>,
 }
@@ -49,6 +53,7 @@ impl ConfigErrorNotification {
             state: State::Hidden,
             buffers: RefCell::new(HashMap::new()),
             created_path: None,
+            message: None,
             clock,
             config,
         }
@@ -75,18 +80,32 @@ impl ConfigErrorNotification {
     }
 
     pub fn show(&mut self) {
+        self.show_message(None);
+    }
+
+    /// Shows an error with its own text instead of the config parse error.
+    pub fn show_error(&mut self, message: String) {
+        self.show_message(Some(message));
+    }
+
+    fn show_message(&mut self, message: Option<String>) {
         let c = self.config.borrow();
         if c.config_notification.disable_failed {
             return;
         }
 
-        if self.created_path.is_some() {
+        if self.created_path.is_some() || self.message != message {
             self.created_path = None;
+            self.message = message;
             self.buffers.borrow_mut().clear();
         }
 
         // Show from scratch even if already showing to bring attention.
         self.state = State::Showing(self.animation(0., 1.));
+    }
+
+    pub fn is_shown(&self) -> bool {
+        !matches!(self.state, State::Hidden)
     }
 
     pub fn hide(&mut self) {
@@ -142,11 +161,12 @@ impl ConfigErrorNotification {
         let scale = output.current_scale().fractional_scale();
         let output_size = output_size(output);
         let path = self.created_path.as_deref();
+        let message = self.message.as_deref();
 
         let mut buffers = self.buffers.borrow_mut();
         let buffer = buffers
             .entry(NotNan::new(scale).unwrap())
-            .or_insert_with(move || render(renderer.as_gles_renderer(), scale, path).ok());
+            .or_insert_with(move || render(renderer.as_gles_renderer(), scale, path, message).ok());
         let buffer = buffer.clone()?;
 
         let size = buffer.logical_size();
@@ -178,12 +198,16 @@ fn render(
     renderer: &mut GlesRenderer,
     scale: f64,
     created_path: Option<&Path>,
+    message: Option<&str>,
 ) -> anyhow::Result<TextureBuffer<GlesTexture>> {
     let _span = tracy_client::span!("config_error_notification::render");
 
     let padding: i32 = to_physical_precise_round(scale, PADDING);
 
-    let mut text = error_text(true);
+    let mut text = match message {
+        Some(message) => pangocairo::pango::glib::markup_escape_text(message).to_string(),
+        None => error_text(true),
+    };
     let mut border_color = (1., 0.3, 0.3);
     if let Some(path) = created_path {
         text = format!(

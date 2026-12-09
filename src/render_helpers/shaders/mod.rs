@@ -20,6 +20,8 @@ pub struct Shaders {
     pub screen_filter: Option<GlesTexProgram>,
     /// The CRT screen effect; also does the screen filter's invert and dim.
     pub crt: Option<GlesTexProgram>,
+    /// The CRT compiled with the user's `custom-shader`, used instead of `crt` when set.
+    pub custom_crt: RefCell<Option<GlesTexProgram>>,
     pub blur: Option<BlurProgram>,
     pub custom_resize: RefCell<Option<ShaderProgram>>,
     pub custom_close: RefCell<Option<ShaderProgram>>,
@@ -61,6 +63,25 @@ pub fn compile_crt_program(
         .map(|(name, ty)| UniformName::new(*name, *ty))
         .collect();
     renderer.compile_custom_texture_shader(src, &uniforms)
+}
+
+const CRT_BODY_START: &str = "//_CRT_BODY_START_";
+const CRT_BODY_END: &str = "//_CRT_BODY_END_";
+
+/// The CRT shader source with `newt_crt` (the look) replaced by a user's.
+///
+/// The prelude (uniforms, `newt_sample`, curvature) and the epilogue (invert, dim, alpha) stay,
+/// so a custom look can't break the screen filter's accessibility aids.
+pub fn crt_source_with_body(body: &str) -> String {
+    let src = include_str!("crt.frag");
+    let start = src.find(CRT_BODY_START).unwrap();
+    let end = src.find(CRT_BODY_END).unwrap() + CRT_BODY_END.len();
+    // The #line keeps compiler error line numbers matching the user's file.
+    format!(
+        "{}{CRT_BODY_START}\n#line 1\n{body}\n{}",
+        &src[..start],
+        &src[end..]
+    )
 }
 
 impl Shaders {
@@ -207,6 +228,7 @@ impl Shaders {
             gradient_fade,
             screen_filter,
             crt,
+            custom_crt: RefCell::new(None),
             blur,
             custom_resize: RefCell::new(None),
             custom_close: RefCell::new(None),
@@ -403,6 +425,29 @@ pub fn set_custom_open_program(renderer: &mut GlesRenderer, src: Option<&str>) {
             warn!("error destroying previous custom open shader: {err:?}");
         }
     }
+}
+
+/// Compiles the CRT with a custom look, or clears it with `None`.
+///
+/// On a compile error the built-in look stays in use and the error is returned.
+pub fn set_custom_crt_program(
+    renderer: &mut GlesRenderer,
+    body: Option<&str>,
+) -> Result<(), String> {
+    let (program, res) = match body {
+        Some(body) => match compile_crt_program(renderer, &crt_source_with_body(body)) {
+            Ok(program) => (Some(program), Ok(())),
+            Err(err) => {
+                warn!("error compiling custom CRT shader: {err:?}");
+                (None, Err(err.to_string()))
+            }
+        },
+        None => (None, Ok(())),
+    };
+
+    // Texture programs free themselves when the last clone drops.
+    Shaders::get(renderer).custom_crt.replace(program);
+    res
 }
 
 pub fn mat3_uniform(name: &str, mat: Mat3) -> Uniform<'_> {
