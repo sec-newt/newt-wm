@@ -20,6 +20,12 @@ use smithay::reexports::wayland_protocols::wp::viewporter::client::wp_viewporter
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_surface::{self, XdgSurface};
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_toplevel::{self, XdgToplevel};
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
+use smithay::reexports::wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_handle_v1::{
+    self, ZwlrForeignToplevelHandleV1,
+};
+use smithay::reexports::wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_manager_v1::{
+    self, ZwlrForeignToplevelManagerV1,
+};
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{
     self, ZwlrLayerShellV1,
 };
@@ -34,8 +40,9 @@ use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_display::WlDisplay;
 use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
+use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_surface::{self, WlSurface};
-use wayland_client::{Connection, Dispatch, Proxy as _, QueueHandle};
+use wayland_client::{event_created_child, Connection, Dispatch, Proxy as _, QueueHandle};
 
 use crate::utils::id::IdCounter;
 
@@ -45,6 +52,7 @@ pub struct Client {
     pub connection: Connection,
     pub qh: QueueHandle<State>,
     pub display: WlDisplay,
+    pub registry: WlRegistry,
     pub state: State,
 }
 
@@ -64,6 +72,28 @@ pub struct State {
 
     pub windows: Vec<Window>,
     pub layers: Vec<LayerSurface>,
+
+    /// Bound by [`Client::bind_taskbar`], like a taskbar such as Waybar's `wlr/taskbar`.
+    pub taskbar: Option<ZwlrForeignToplevelManagerV1>,
+    pub seat: Option<WlSeat>,
+    pub taskbar_entries: Vec<TaskbarEntry>,
+}
+
+/// One window as a taskbar sees it through wlr-foreign-toplevel-management.
+pub struct TaskbarEntry {
+    pub handle: ZwlrForeignToplevelHandleV1,
+    /// The state as of the last `done` event.
+    pub current: TaskbarInfo,
+    pending: TaskbarInfo,
+    pub closed: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TaskbarInfo {
+    pub title: Option<String>,
+    pub app_id: Option<String>,
+    pub states: Vec<zwlr_foreign_toplevel_handle_v1::State>,
+    pub outputs: Vec<WlOutput>,
 }
 
 pub struct Window {
@@ -175,7 +205,7 @@ impl Client {
             .unwrap();
 
         let display = connection.display();
-        let _registry = display.get_registry(&qh, ());
+        let registry = display.get_registry(&qh, ());
         connection.flush().unwrap();
 
         let state = State {
@@ -191,6 +221,9 @@ impl Client {
             session_lock: None,
             windows: Vec::new(),
             layers: Vec::new(),
+            taskbar: None,
+            seat: None,
+            taskbar_entries: Vec::new(),
         };
 
         Self {
@@ -199,6 +232,7 @@ impl Client {
             connection,
             qh,
             display,
+            registry,
             state,
         }
     }
@@ -239,6 +273,78 @@ impl Client {
 
     pub fn layer(&mut self, surface: &WlSurface) -> &mut LayerSurface {
         self.state.layer(surface)
+    }
+
+    /// Binds the foreign toplevel manager and a seat, the way a taskbar does.
+    pub fn bind_taskbar(&mut self) {
+        let bind = |interface: &str| {
+            self.state
+                .globals
+                .iter()
+                .find(|g| g.interface == interface)
+                .map(|g| g.name)
+                .expect("the global is advertised")
+        };
+        let manager = bind(ZwlrForeignToplevelManagerV1::interface().name);
+        let seat = bind(WlSeat::interface().name);
+        let version = ZwlrForeignToplevelManagerV1::interface().version;
+        self.state.taskbar = Some(self.registry.bind(manager, version, &self.qh, ()));
+        self.state.seat = Some(self.registry.bind(seat, 1, &self.qh, ()));
+        self.connection.flush().unwrap();
+    }
+
+    /// The open taskbar entry with this app ID.
+    pub fn taskbar_entry(&self, app_id: &str) -> &TaskbarEntry {
+        let mut entries = self
+            .state
+            .taskbar_entries
+            .iter()
+            .filter(|e| !e.closed && e.current.app_id.as_deref() == Some(app_id));
+        let entry = entries.next().expect("the taskbar lists the window");
+        assert!(
+            entries.next().is_none(),
+            "the taskbar lists the window once"
+        );
+        entry
+    }
+
+    /// Whether the taskbar has an open entry with this app ID.
+    pub fn taskbar_lists(&self, app_id: &str) -> bool {
+        self.state
+            .taskbar_entries
+            .iter()
+            .any(|e| !e.closed && e.current.app_id.as_deref() == Some(app_id))
+    }
+
+    /// The names of the outputs the taskbar shows this entry on.
+    pub fn taskbar_outputs(&self, app_id: &str) -> Vec<String> {
+        self.taskbar_entry(app_id)
+            .current
+            .outputs
+            .iter()
+            .map(|o| self.state.outputs.get(o).cloned().unwrap_or_default())
+            .collect()
+    }
+
+    pub fn taskbar_states(&self, app_id: &str) -> Vec<zwlr_foreign_toplevel_handle_v1::State> {
+        self.taskbar_entry(app_id).current.states.clone()
+    }
+
+    pub fn taskbar_set_minimized(&self, app_id: &str) {
+        self.taskbar_entry(app_id).handle.set_minimized();
+    }
+
+    pub fn taskbar_unset_minimized(&self, app_id: &str) {
+        self.taskbar_entry(app_id).handle.unset_minimized();
+    }
+
+    pub fn taskbar_activate(&self, app_id: &str) {
+        let seat = self.state.seat.as_ref().unwrap();
+        self.taskbar_entry(app_id).handle.activate(seat);
+    }
+
+    pub fn taskbar_close(&self, app_id: &str) {
+        self.taskbar_entry(app_id).handle.close();
     }
 
     pub fn output(&mut self, name: &str) -> WlOutput {
@@ -831,6 +937,92 @@ impl Dispatch<ExtSessionLockV1, ()> for State {
     ) {
         match event {
             ext_session_lock_v1::Event::Locked | ext_session_lock_v1::Event::Finished => (),
+            _ => unreachable!(),
+        }
+    }
+}
+
+impl Dispatch<WlSeat, ()> for State {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WlSeat,
+        event: <WlSeat as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_seat::Event::Capabilities { .. } => (),
+            wl_seat::Event::Name { .. } => (),
+            _ => unreachable!(),
+        }
+    }
+}
+
+impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZwlrForeignToplevelManagerV1,
+        event: <ZwlrForeignToplevelManagerV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwlr_foreign_toplevel_manager_v1::Event::Toplevel { toplevel } => {
+                state.taskbar_entries.push(TaskbarEntry {
+                    handle: toplevel,
+                    current: TaskbarInfo::default(),
+                    pending: TaskbarInfo::default(),
+                    closed: false,
+                });
+            }
+            zwlr_foreign_toplevel_manager_v1::Event::Finished => (),
+            _ => unreachable!(),
+        }
+    }
+
+    event_created_child!(State, ZwlrForeignToplevelManagerV1, [
+        zwlr_foreign_toplevel_manager_v1::EVT_TOPLEVEL_OPCODE => (ZwlrForeignToplevelHandleV1, ()),
+    ]);
+}
+
+impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        handle: &ZwlrForeignToplevelHandleV1,
+        event: <ZwlrForeignToplevelHandleV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        let entry = state
+            .taskbar_entries
+            .iter_mut()
+            .find(|e| &e.handle == handle)
+            .unwrap();
+        let pending = &mut entry.pending;
+        match event {
+            zwlr_foreign_toplevel_handle_v1::Event::Title { title } => pending.title = Some(title),
+            zwlr_foreign_toplevel_handle_v1::Event::AppId { app_id } => {
+                pending.app_id = Some(app_id)
+            }
+            zwlr_foreign_toplevel_handle_v1::Event::OutputEnter { output } => {
+                pending.outputs.push(output)
+            }
+            zwlr_foreign_toplevel_handle_v1::Event::OutputLeave { output } => {
+                pending.outputs.retain(|o| o != &output)
+            }
+            zwlr_foreign_toplevel_handle_v1::Event::State { state } => {
+                pending.states = state
+                    .chunks_exact(4)
+                    .map(|b| u32::from_ne_bytes(b.try_into().unwrap()))
+                    .map(|x| zwlr_foreign_toplevel_handle_v1::State::try_from(x).unwrap())
+                    .collect();
+            }
+            zwlr_foreign_toplevel_handle_v1::Event::Done => entry.current = pending.clone(),
+            zwlr_foreign_toplevel_handle_v1::Event::Closed => entry.closed = true,
+            zwlr_foreign_toplevel_handle_v1::Event::Parent { .. } => (),
             _ => unreachable!(),
         }
     }
