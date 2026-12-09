@@ -91,6 +91,10 @@ window-rule {
 }
 spawn-at-startup "alacritty" "--class" "scratch-term"
 
+// Keeps the text caret in view while zoomed in. Build it with `cargo build --release -p newt-caret`
+// and put target/release/newt-caret on your PATH.
+spawn-at-startup "newt-caret"
+
 // A background app that starts minimized, without taking focus. Uncomment and change the app id.
 // window-rule {
 //     match app-id="^mail-bridge$"

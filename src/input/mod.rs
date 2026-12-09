@@ -34,7 +34,7 @@ use smithay::input::SeatHandler;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point, Rectangle, Transform, SERIAL_COUNTER};
+use smithay::utils::{Logical, Point, Rectangle, Size, Transform, SERIAL_COUNTER};
 use smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitor;
 use smithay::wayland::pointer_constraints::{with_pointer_constraint, PointerConstraint};
 use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
@@ -55,7 +55,7 @@ use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
 use crate::utils::spawning::{spawn, spawn_sh};
 use crate::utils::{center, get_monotonic_time, output_size, CastSessionId, ResizeEdge};
-use crate::zoom::{clamp_zoom, fit_rect, stepped_zoom, ZoomStep, MIN_ZOOM};
+use crate::zoom::{clamp_zoom, fit_rect, follow_rect, stepped_zoom, ZoomStep, MIN_ZOOM};
 
 pub mod backend_ext;
 pub mod move_grab;
@@ -2341,6 +2341,7 @@ impl State {
             Action::ZoomReset => self.zoom_action(|_, _| MIN_ZOOM),
             Action::SetZoom(FloatOrInt(level)) => self.zoom_action(|_, cfg| clamp_zoom(level, cfg)),
             Action::ZoomToWindow => self.zoom_to_window(),
+            Action::ZoomFollowRect { id, rect } => self.zoom_follow_rect(id, rect),
             Action::LocatePointer => {
                 if self.niri.pointer_visibility == PointerVisibility::Hidden {
                     self.niri.pointer_visibility = PointerVisibility::Visible;
@@ -2630,6 +2631,48 @@ impl State {
         };
         state.zoom.set_focal(focal);
         state.zoom.set_target(level, zoom_cfg.max, clock, anim_cfg);
+        self.niri.queue_redraw(&output);
+    }
+
+    /// Pans the zoom so a rect in the focused window's surface, such as a text caret, is in view.
+    fn zoom_follow_rect(&mut self, id: Option<u64>, (x, y, w, h): (i32, i32, i32, i32)) {
+        let Some((mapped, output)) = self.niri.layout.focus_with_output() else {
+            return;
+        };
+        if id.is_some_and(|id| mapped.id().get() != id) {
+            return;
+        }
+        let output = output.clone();
+        // From the surface origin to the window geometry, which is what the layout positions.
+        let geometry_loc = mapped.window.geometry().loc.to_f64();
+        let Some(window) = self
+            .niri
+            .layout
+            .monitor_for_output(&output)
+            .and_then(|mon| mon.active_window_rectangle())
+        else {
+            return;
+        };
+        let loc = window.loc - geometry_loc + Point::from((f64::from(x), f64::from(y)));
+        let rect = Rectangle::new(loc, Size::from((f64::from(w.max(1)), f64::from(h.max(1)))));
+
+        let Some(state) = self.niri.output_state.get_mut(&output) else {
+            return;
+        };
+        let zoom = state.zoom.target();
+        let focal = state.zoom.focal();
+        let new = follow_rect(rect, focal, zoom, output_size(&output));
+        if new == focal {
+            return;
+        }
+        state.zoom.set_focal(new);
+
+        // The focal point follows the cursor, so move the cursor along; else the next mouse
+        // motion would snap the view back.
+        if self.niri.tablet_cursor_location.is_none() {
+            let output_loc = self.niri.global_space.output_geometry(&output).unwrap().loc;
+            self.move_cursor(new + output_loc.to_f64());
+        }
         self.niri.queue_redraw(&output);
     }
 

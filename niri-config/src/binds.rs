@@ -366,6 +366,11 @@ pub enum Action {
     ZoomReset,
     SetZoom(#[knuffel(argument)] FloatOrInt<1, 100>),
     ZoomToWindow,
+    #[knuffel(skip)]
+    ZoomFollowRect {
+        id: Option<u64>,
+        rect: (i32, i32, i32, i32),
+    },
     LocatePointer,
     ToggleInvert,
     EnterMode(#[knuffel(argument)] String),
@@ -723,6 +728,16 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::ZoomReset {} => Self::ZoomReset,
             niri_ipc::Action::SetZoom { level } => Self::SetZoom(FloatOrInt(level)),
             niri_ipc::Action::ZoomToWindow {} => Self::ZoomToWindow,
+            niri_ipc::Action::ZoomFollowRect {
+                id,
+                x,
+                y,
+                width,
+                height,
+            } => Self::ZoomFollowRect {
+                id,
+                rect: (x, y, width, height),
+            },
             niri_ipc::Action::LocatePointer {} => Self::LocatePointer,
             niri_ipc::Action::ToggleInvert {} => Self::ToggleInvert,
             niri_ipc::Action::EnterMode { name } => Self::EnterMode(name),

@@ -54,6 +54,39 @@ binds {
 }
 ```
 
+### Follow the text caret
+
+`newt-caret` is a small helper that keeps the text caret in view while you type, so you don't have to steer the zoom with the mouse.
+Apps report caret moves on the accessibility bus (AT-SPI), the same way they do for the Orca screen reader.
+For each move in the focused window, `newt-caret` sends newt-wm the caret's position, and newt-wm pans just far enough to keep it 64 screen pixels from the edge.
+When zoom is off, newt-wm ignores it.
+
+Build it and start it with your session:
+
+```sh
+cargo build --release -p newt-caret
+cp target/release/newt-caret ~/.local/bin/
+```
+
+```kdl
+spawn-at-startup "newt-caret"
+```
+
+The view pans by moving the pointer, since the zoom follows the pointer.
+With `cursor { hide-when-typing; }` the pointer stays hidden while you type.
+Moving the mouse carries on from there, without a jump.
+
+It works with apps that support accessibility: GTK, Qt, Firefox, Chromium, LibreOffice and others.
+Terminals without accessibility support, such as foot and Alacritty, don't report their caret.
+`newt-caret` needs `at-spi2-core`, which most desktops already have.
+Set `NEWT_CARET_DEBUG=1` to print each caret position it sends.
+
+Other tools can pan the zoom the same way with the `zoom-follow-rect` action. The rectangle is relative to the focused window's surface:
+
+```sh
+niri msg action zoom-follow-rect --x 120 --y 300 --width 2 --height 20
+```
+
 ### Default binds
 
 ```kdl

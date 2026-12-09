@@ -1617,6 +1617,15 @@ impl<W: LayoutElement> Workspace<W> {
         }
     }
 
+    /// The active window's own geometry (without borders) in the workspace view.
+    pub fn active_window_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
+        if self.floating_is_active.get() {
+            self.floating.active_window_rectangle()
+        } else {
+            self.scrolling.active_window_rectangle()
+        }
+    }
+
     pub fn popup_target_rect(&self, window: &W::Id) -> Option<Rectangle<f64, Logical>> {
         if self.floating.has_window(window) {
             self.floating.popup_target_rect(window)

@@ -2559,6 +2559,16 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         view.intersection(tile_rect)
     }
 
+    /// The active window's own geometry (without borders) in the workspace view, assuming the
+    /// final view position.
+    pub fn active_window_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
+        let col = self.columns.get(self.active_column_idx)?;
+        let view_off = Point::from((-self.view_offset.target(), 0.));
+        let (tile, tile_off) = col.tiles().nth(col.active_tile_idx).unwrap();
+        let loc = view_off + tile_off + tile.window_loc();
+        Some(Rectangle::new(loc, tile.window_size()))
+    }
+
     pub fn popup_target_rect(&self, id: &W::Id) -> Option<Rectangle<f64, Logical>> {
         for col in &self.columns {
             for (tile, pos) in col.tiles() {

@@ -357,6 +357,15 @@ impl<W: LayoutElement> FloatingSpace<W> {
         self.working_area.intersection(tile_rect)
     }
 
+    /// The active window's own geometry (without borders) in the workspace view.
+    pub fn active_window_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
+        let (tile, offset) = self.tiles_with_offsets().next()?;
+        Some(Rectangle::new(
+            offset + tile.window_loc(),
+            tile.window_size(),
+        ))
+    }
+
     pub fn popup_target_rect(&self, id: &W::Id) -> Option<Rectangle<f64, Logical>> {
         for (tile, pos) in self.tiles_with_offsets() {
             if tile.window().id() == id {
