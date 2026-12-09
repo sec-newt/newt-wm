@@ -1,7 +1,7 @@
 use std::cell::{Cell, Ref, RefCell};
 use std::time::Duration;
 
-use niri_config::{Color, Config, CornerRadius, GradientInterpolation, WindowRule};
+use niri_config::{Color, Config, CornerRadius, GradientInterpolation, GradientVia, WindowRule};
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -529,6 +529,7 @@ impl Mapped {
                         GradientInterpolation::default(),
                         Color::from_color32f(elem.color()),
                         Color::from_color32f(elem.color()),
+                        GradientVia::default(),
                         0.,
                         Rectangle::from_size(geo.size),
                         0.,

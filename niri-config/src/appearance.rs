@@ -95,6 +95,98 @@ pub struct Gradient {
     pub relative_to: GradientRelativeTo,
     #[knuffel(property(name = "in"), str, default)]
     pub in_: GradientInterpolation,
+    /// Colour stops between `from` and `to`, evenly spaced.
+    #[knuffel(property, str, default)]
+    pub via: GradientVia,
+}
+
+/// Up to three middle colour stops of a gradient, written as a space-separated list:
+/// `via="#00f0ff #2b6bff #a855ff"`.
+///
+/// A fixed-size list, so that gradients stay `Copy`.
+#[derive(Default, Clone, Copy, PartialEq)]
+pub struct GradientVia {
+    colors: [Color; GradientVia::MAX],
+    count: u8,
+}
+
+impl GradientVia {
+    pub const MAX: usize = 3;
+
+    /// The stops, in order from `from` to `to`.
+    pub fn colors(&self) -> &[Color] {
+        &self.colors[..usize::from(self.count)]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// Every stop with its alpha multiplied, like `Color * f32`.
+    pub fn with_alpha_mul(mut self, alpha: f32) -> Self {
+        for color in &mut self.colors {
+            *color *= alpha;
+        }
+        self
+    }
+}
+
+impl std::fmt::Debug for GradientVia {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.colors()).finish()
+    }
+}
+
+impl TryFrom<&[Color]> for GradientVia {
+    type Error = miette::Error;
+
+    fn try_from(colors: &[Color]) -> Result<Self, Self::Error> {
+        if colors.len() > Self::MAX {
+            return Err(miette!(
+                "a gradient can have at most {} via colours, got {}",
+                Self::MAX,
+                colors.len()
+            ));
+        }
+        let mut via = Self::default();
+        via.colors[..colors.len()].copy_from_slice(colors);
+        via.count = colors.len() as u8;
+        Ok(via)
+    }
+}
+
+impl FromStr for GradientVia {
+    type Err = miette::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        // Split on spaces outside parentheses, so `rgb(1 2 3)` and `rgb(1, 2, 3)` stay whole.
+        let mut parts = Vec::new();
+        let mut depth = 0u32;
+        let mut start = None;
+        for (i, c) in s.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                c if c.is_whitespace() && depth == 0 => {
+                    if let Some(st) = start.take() {
+                        parts.push(&s[st..i]);
+                    }
+                    continue;
+                }
+                _ => (),
+            }
+            start.get_or_insert(i);
+        }
+        if let Some(st) = start {
+            parts.push(&s[st..]);
+        }
+
+        let colors = parts
+            .into_iter()
+            .map(Color::from_str)
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::try_from(&colors[..])
+    }
 }
 
 impl From<Color> for Gradient {
@@ -102,6 +194,7 @@ impl From<Color> for Gradient {
         Self {
             from: value,
             to: value,
+            via: GradientVia::default(),
             angle: 0,
             relative_to: GradientRelativeTo::Window,
             in_: GradientInterpolation::default(),
@@ -1109,6 +1202,56 @@ mod tests {
 
     use super::*;
     use crate::Config;
+
+    #[test]
+    fn parse_gradient_via() {
+        let rgb = |s: &str| Color::from_str(s).unwrap();
+
+        assert!("".parse::<GradientVia>().unwrap().is_empty());
+        assert_eq!(
+            "#00f0ff".parse::<GradientVia>().unwrap().colors(),
+            [rgb("#00f0ff")]
+        );
+        assert_eq!(
+            "  #00f0ff   rgb(1, 2, 3)  red "
+                .parse::<GradientVia>()
+                .unwrap()
+                .colors(),
+            [rgb("#00f0ff"), rgb("rgb(1, 2, 3)"), rgb("red")]
+        );
+        assert!("#111 #222 #333 #444".parse::<GradientVia>().is_err());
+        assert!("#00f0ff notacolour".parse::<GradientVia>().is_err());
+
+        // Dimming scales every stop's alpha.
+        let dimmed = "#00f0ff"
+            .parse::<GradientVia>()
+            .unwrap()
+            .with_alpha_mul(0.5);
+        assert_eq!(dimmed.colors()[0].a, 0.5);
+    }
+
+    #[test]
+    fn parse_gradient_with_via_in_kdl() {
+        let config = Config::parse_mem(
+            r##"
+            layout {
+                focus-ring {
+                    active-gradient from="#39ff5a" via="#00f0ff #2b6bff #a855ff" to="#ff2bd6" angle=135
+                    inactive-gradient from="#111111" to="#222222"
+                }
+            }
+            "##,
+        )
+        .unwrap();
+        let ring = config.layout.focus_ring;
+        assert_eq!(ring.active_gradient.unwrap().via.colors().len(), 3);
+        assert!(ring.inactive_gradient.unwrap().via.is_empty());
+
+        assert!(Config::parse_mem(
+            r##"layout { focus-ring { active-gradient from="#000" to="#fff" via="#1 #2 #3 #4"; }; }"##
+        )
+        .is_err());
+    }
 
     #[test]
     fn parse_gradient_interpolation() {

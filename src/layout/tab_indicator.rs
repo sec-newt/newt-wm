@@ -204,9 +204,11 @@ impl TabIndicator {
 
             let mut color_from = tab.gradient.from;
             let mut color_to = tab.gradient.to;
+            let mut color_via = tab.gradient.via;
             if !is_active {
                 color_from *= 0.5;
                 color_to *= 0.5;
+                color_via = color_via.with_alpha_mul(0.5);
             }
 
             let radius = if shared_rounded_corners && tab_count > 1 {
@@ -259,6 +261,7 @@ impl TabIndicator {
                 tab.gradient.in_,
                 color_from,
                 color_to,
+                color_via,
                 ((tab.gradient.angle as f32) - 90.).to_radians(),
                 Rectangle::from_size(rect.size),
                 0.,

@@ -37,6 +37,7 @@ impl TestCase for GradientSrgbAlpha {
             self.gradient_format,
             Color::new_unpremul(1., 0., 0., 1.),
             Color::new_unpremul(0., 1., 0., 0.),
+            Default::default(),
             0.,
             Rectangle::from_size(area.size),
             0.,

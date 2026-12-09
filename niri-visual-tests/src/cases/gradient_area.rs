@@ -99,6 +99,7 @@ impl TestCase for GradientArea {
                 GradientInterpolation::default(),
                 Color::new_unpremul(1., 0., 0., 1.),
                 Color::new_unpremul(0., 1., 0., 1.),
+                Default::default(),
                 FRAC_PI_4,
                 Rectangle::from_size(rect_size).to_f64(),
                 0.,

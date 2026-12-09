@@ -14,6 +14,11 @@ uniform float colorspace;
 uniform float hue_interpolation;
 uniform vec4 color_from;
 uniform vec4 color_to;
+// Middle stops, evenly spaced between from and to; via_count of them are used (0 to 3).
+uniform vec4 color_via0;
+uniform vec4 color_via1;
+uniform vec4 color_via2;
+uniform float via_count;
 uniform vec2 grad_offset;
 uniform float grad_width;
 uniform vec2 grad_vec;
@@ -205,7 +210,18 @@ vec4 gradient_color(vec2 coords) {
         frac += 1.0;
 
     frac = clamp(frac, 0.0, 1.0);
-    return color_mix(color_from, color_to, frac);
+
+    if (via_count < 0.5)
+        return color_mix(color_from, color_to, frac);
+
+    // Each of the via_count + 1 segments mixes two neighbouring stops in the chosen colour space.
+    float pos = frac * (via_count + 1.0);
+    float seg = min(floor(pos), via_count);
+    float t = pos - seg;
+    vec4 a = seg < 0.5 ? color_from : seg < 1.5 ? color_via0 : seg < 2.5 ? color_via1 : color_via2;
+    vec4 b = seg + 1.0 > via_count + 0.5 ? color_to
+           : seg < 0.5 ? color_via0 : seg < 1.5 ? color_via1 : color_via2;
+    return color_mix(a, b, t);
 }
 
 float niri_rounding_alpha(vec2 coords, vec2 size, vec4 corner_radius);

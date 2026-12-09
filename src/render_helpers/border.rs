@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use glam::{Mat3, Vec2};
 use niri_config::{
-    Color, CornerRadius, GradientColorSpace, GradientInterpolation, HueInterpolation,
+    Color, CornerRadius, GradientColorSpace, GradientInterpolation, GradientVia, HueInterpolation,
 };
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement, UnderlyingStorage};
 use smithay::backend::renderer::gles::{GlesError, GlesFrame, GlesRenderer, Uniform};
@@ -37,6 +37,7 @@ struct Parameters {
     gradient_format: GradientInterpolation,
     color_from: Color,
     color_to: Color,
+    color_via: GradientVia,
     angle: f32,
     geometry: Rectangle<f64, Logical>,
     border_width: f32,
@@ -54,6 +55,7 @@ impl BorderRenderElement {
         gradient_format: GradientInterpolation,
         color_from: Color,
         color_to: Color,
+        color_via: GradientVia,
         angle: f32,
         geometry: Rectangle<f64, Logical>,
         border_width: f32,
@@ -70,6 +72,7 @@ impl BorderRenderElement {
                 gradient_format,
                 color_from,
                 color_to,
+                color_via,
                 angle,
                 geometry,
                 border_width,
@@ -92,6 +95,7 @@ impl BorderRenderElement {
                 gradient_format: GradientInterpolation::default(),
                 color_from: Default::default(),
                 color_to: Default::default(),
+                color_via: Default::default(),
                 angle: 0.,
                 geometry: Default::default(),
                 border_width: 0.,
@@ -114,6 +118,7 @@ impl BorderRenderElement {
         gradient_format: GradientInterpolation,
         color_from: Color,
         color_to: Color,
+        color_via: GradientVia,
         angle: f32,
         geometry: Rectangle<f64, Logical>,
         border_width: f32,
@@ -127,6 +132,7 @@ impl BorderRenderElement {
             gradient_format,
             color_from,
             color_to,
+            color_via,
             angle,
             geometry,
             border_width,
@@ -149,6 +155,7 @@ impl BorderRenderElement {
             gradient_format,
             color_from,
             color_to,
+            color_via,
             angle,
             geometry,
             border_width,
@@ -196,6 +203,9 @@ impl BorderRenderElement {
             HueInterpolation::Decreasing => 3.,
         };
 
+        let mut via = [Color::default(); GradientVia::MAX];
+        via[..color_via.colors().len()].copy_from_slice(color_via.colors());
+
         self.inner.update(
             size,
             None,
@@ -206,6 +216,10 @@ impl BorderRenderElement {
                 Uniform::new("hue_interpolation", hue_interpolation),
                 Uniform::new("color_from", color_from.to_array_unpremul()),
                 Uniform::new("color_to", color_to.to_array_unpremul()),
+                Uniform::new("color_via0", via[0].to_array_unpremul()),
+                Uniform::new("color_via1", via[1].to_array_unpremul()),
+                Uniform::new("color_via2", via[2].to_array_unpremul()),
+                Uniform::new("via_count", color_via.colors().len() as f32),
                 Uniform::new("grad_offset", grad_offset.to_array()),
                 Uniform::new("grad_width", w),
                 Uniform::new("grad_vec", grad_vec.to_array()),

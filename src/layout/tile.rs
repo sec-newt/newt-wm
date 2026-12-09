@@ -2,7 +2,7 @@ use core::f64;
 use std::rc::Rc;
 
 use niri_config::utils::MergeWith as _;
-use niri_config::{Color, CornerRadius, DimInactive, GradientInterpolation};
+use niri_config::{Color, CornerRadius, DimInactive, GradientInterpolation, GradientVia};
 use niri_ipc::WindowLayout;
 use smithay::backend::renderer::element::{Element, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -1382,6 +1382,7 @@ impl<W: LayoutElement> Tile<W> {
                             GradientInterpolation::default(),
                             Color::from_color32f(elem.color()),
                             Color::from_color32f(elem.color()),
+                            GradientVia::default(),
                             0.,
                             Rectangle::from_size(geo.size),
                             0.,
@@ -1436,6 +1437,7 @@ impl<W: LayoutElement> Tile<W> {
                     GradientInterpolation::default(),
                     Color::from_color32f(color),
                     Color::from_color32f(color),
+                    GradientVia::default(),
                     0.,
                     Rectangle::from_size(size),
                     0.,
@@ -1788,6 +1790,7 @@ fn update_rounded_overlay(
         GradientInterpolation::default(),
         color,
         color,
+        GradientVia::default(),
         0.,
         Rectangle::from_size(size),
         0.,
