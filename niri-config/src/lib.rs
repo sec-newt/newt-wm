@@ -1623,6 +1623,9 @@ mod tests {
                                 hue_interpolation: Shorter,
                             },
                             via: [],
+                            spin: FloatOrInt(
+                                0.0,
+                            ),
                         },
                     ),
                     inactive_gradient: None,
@@ -1724,6 +1727,9 @@ mod tests {
                                 hue_interpolation: Shorter,
                             },
                             via: [],
+                            spin: FloatOrInt(
+                                0.0,
+                            ),
                         },
                     ),
                 },

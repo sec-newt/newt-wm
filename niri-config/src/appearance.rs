@@ -98,6 +98,9 @@ pub struct Gradient {
     /// Colour stops between `from` and `to`, evenly spaced.
     #[knuffel(property, str, default)]
     pub via: GradientVia,
+    /// Seconds per full turn of the angle, 0 = still. Focus rings and borders only.
+    #[knuffel(property, default)]
+    pub spin: FloatOrInt<0, 600>,
 }
 
 /// Up to three middle colour stops of a gradient, written as a space-separated list:
@@ -189,12 +192,29 @@ impl FromStr for GradientVia {
     }
 }
 
+impl Gradient {
+    /// The angle in degrees at `time` on the animation clock, turning once every `spin` seconds.
+    pub fn angle_at(&self, time: std::time::Duration) -> f64 {
+        let angle = f64::from(self.angle);
+        if self.spin.0 > 0. {
+            angle + 360. * (time.as_secs_f64() / self.spin.0).fract()
+        } else {
+            angle
+        }
+    }
+
+    pub fn spins(&self) -> bool {
+        self.spin.0 > 0.
+    }
+}
+
 impl From<Color> for Gradient {
     fn from(value: Color) -> Self {
         Self {
             from: value,
             to: value,
             via: GradientVia::default(),
+            spin: FloatOrInt(0.),
             angle: 0,
             relative_to: GradientRelativeTo::Window,
             in_: GradientInterpolation::default(),

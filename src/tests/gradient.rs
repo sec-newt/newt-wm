@@ -2,9 +2,11 @@
 
 use std::str::FromStr;
 
+use client::ClientId;
 use niri_config::{Color, CornerRadius, GradientInterpolation, GradientVia};
 use smithay::backend::allocator::Fourcc;
 use smithay::utils::{Rectangle, Scale, Size, Transform};
+use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::*;
 use crate::render_helpers::border::BorderRenderElement;
@@ -93,4 +95,83 @@ fn a_via_on_the_straight_line_changes_nothing() {
     for (x, (a, b)) in plain.iter().zip(&with_mid).enumerate() {
         assert!(close(*a, *b, 2), "x={x}: {a:?} vs {b:?}");
     }
+}
+
+/// Opens one window with a focus ring gradient that spins every `spin` seconds.
+fn set_up_spinning(spin: f64) -> (Fixture, ClientId, WlSurface) {
+    let mut config = niri_config::Config::default();
+    config.layout.focus_ring.off = false;
+    let mut gradient = niri_config::Gradient::from(Color::from_str("#39ff5a").unwrap());
+    gradient.to = Color::from_str("#ff2bd6").unwrap();
+    gradient.spin = niri_config::FloatOrInt(spin);
+    config.layout.focus_ring.active_gradient = Some(gradient);
+
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.set_size(200, 200);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    (f, id, surface)
+}
+
+/// Whether the output wants another frame once every regular animation has finished.
+fn keeps_redrawing(f: &mut Fixture) -> bool {
+    f.niri_complete_animations();
+    let output = f.niri_output(1);
+    let niri = f.niri();
+    niri.layout.update_render_elements(Some(&output));
+    niri.layout.are_animations_ongoing(Some(&output))
+}
+
+#[test]
+fn spinning_gradient_keeps_redrawing_only_while_it_matters() {
+    // No spin: the output goes idle.
+    let (mut f, _, _) = set_up_spinning(0.);
+    assert!(!keeps_redrawing(&mut f));
+
+    // Spin: it keeps asking for frames.
+    let (mut f, id, surface) = set_up_spinning(4.);
+    assert!(keeps_redrawing(&mut f));
+
+    // Animations off: still, and idle.
+    let output = f.niri_output(1);
+    f.niri().clock.set_complete_instantly(true);
+    f.niri().layout.update_render_elements(Some(&output));
+    assert!(!f.niri().layout.are_animations_ongoing(Some(&output)));
+    f.niri().clock.set_complete_instantly(false);
+    assert!(keeps_redrawing(&mut f));
+
+    // On a workspace that isn't shown: idle.
+    f.niri().layout.switch_workspace_down();
+    assert!(!keeps_redrawing(&mut f));
+    f.niri().layout.switch_workspace_up();
+    assert!(keeps_redrawing(&mut f));
+
+    // Window closed: idle.
+    f.client(id).window(&surface).destroy_toplevel();
+    f.double_roundtrip(id);
+    assert!(!keeps_redrawing(&mut f));
+}
+
+#[test]
+fn spin_turns_the_angle_with_time() {
+    use std::time::Duration;
+
+    let mut g = niri_config::Gradient::from(Color::default());
+    g.angle = 90;
+    assert_eq!(g.angle_at(Duration::from_secs(3)), 90.);
+
+    g.spin = niri_config::FloatOrInt(4.);
+    assert_eq!(g.angle_at(Duration::ZERO), 90.);
+    assert_eq!(g.angle_at(Duration::from_secs(1)), 180.);
+    assert_eq!(g.angle_at(Duration::from_secs(2)), 270.);
+    // Whole turns wrap around.
+    assert_eq!(g.angle_at(Duration::from_secs(5)), 180.);
 }

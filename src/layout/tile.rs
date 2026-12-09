@@ -1,5 +1,6 @@
 use core::f64;
 use std::rc::Rc;
+use std::time::Duration;
 
 use niri_config::utils::MergeWith as _;
 use niri_config::{Color, CornerRadius, DimInactive, GradientInterpolation, GradientVia};
@@ -515,6 +516,14 @@ impl<W: LayoutElement> Tile<W> {
             || self.window.rules().baba_is_float == Some(true)
     }
 
+    /// Whether the border or focus ring spins, so the tile needs a redraw every frame.
+    ///
+    /// Not part of `are_animations_ongoing()`: only tiles on visible workspaces should keep the
+    /// output redrawing.
+    pub fn has_spinning_gradient(&self) -> bool {
+        !self.clock.should_complete_instantly() && (self.border.spins() || self.focus_ring.spins())
+    }
+
     pub fn are_transitions_ongoing(&self) -> bool {
         self.open_animation.is_some()
             || self.resize_animation.is_some()
@@ -560,6 +569,15 @@ impl<W: LayoutElement> Tile<W> {
             .geometry_corner_radius()
             .expanded_by(border_width as f32)
             .scaled_by(1. - expanded_progress as f32);
+        // Spinning gradients turn with the animation clock and hold still with animations off.
+        let spin_time = if self.clock.should_complete_instantly() {
+            Duration::ZERO
+        } else {
+            self.clock.now()
+        };
+        self.border.set_spin_time(spin_time);
+        self.focus_ring.set_spin_time(spin_time);
+
         self.border.update_render_elements(
             border_window_size,
             is_active,
