@@ -76,6 +76,11 @@ fn crt_actions_cycle_and_set_mode() {
 /// Draws the output for display with the software GL renderer and returns one column of
 /// pixels down the middle of the screen as RGBA.
 fn render_middle_column(f: &mut Fixture) -> Vec<[u8; 4]> {
+    render_column(f, false)
+}
+
+/// Like `render_middle_column()`, or the way a screenshot renders when `capture` is set.
+fn render_column(f: &mut Fixture, capture: bool) -> Vec<[u8; 4]> {
     use smithay::backend::allocator::Fourcc;
     use smithay::utils::{Scale, Transform};
 
@@ -91,11 +96,19 @@ fn render_middle_column(f: &mut Fixture) -> Vec<[u8; 4]> {
         .with_primary_renderer(|renderer| {
             let ctx = RenderCtx {
                 renderer,
-                target: RenderTarget::Output,
+                target: if capture {
+                    RenderTarget::ScreenCapture
+                } else {
+                    RenderTarget::Output
+                },
                 xray: None,
-                display_aids: true,
+                display_aids: !capture,
             };
-            let elements = niri.render_for_display_to_vec(ctx, &output, false);
+            let elements = if capture {
+                niri.render_to_vec(ctx, &output, false)
+            } else {
+                niri.render_for_display_to_vec(ctx, &output, false)
+            };
             assert!(!elements.is_empty());
             let pixels = render_to_vec(
                 renderer,
@@ -254,4 +267,33 @@ fn black_ice_example_shaders_compile() {
             compile_open_program(renderer, open).unwrap();
         })
         .unwrap();
+}
+
+#[test]
+fn crt_stays_on_screen_pixels_under_zoom_and_off_captures() {
+    use niri_config::FloatOrInt;
+
+    let mut config = niri_config::Config::default();
+    config.hotkey_overlay.skip_at_startup = true;
+    let mut f = Fixture::with_config(config);
+    f.niri_state().backend.headless().add_renderer().unwrap();
+    f.add_output(1, (320, 240));
+    let plain = render_middle_column(&mut f);
+
+    f.niri_state()
+        .do_action(Action::SetCrtMode(CrtMode::Flat), false);
+    let at_1x = render_middle_column(&mut f);
+
+    // At 3x the flat background is still flat, so a CRT drawn in screen pixels looks the same:
+    // same scanline spacing, same vignette. One scaled with the zoom would not.
+    f.niri_state()
+        .do_action(Action::SetZoom(FloatOrInt(3.0)), false);
+    f.niri_complete_animations();
+    let o = f.niri_output(1);
+    assert_eq!(f.niri().output_state[&o].zoom.current(), 3.0);
+    let at_3x = render_middle_column(&mut f);
+    assert_eq!(at_3x, at_1x);
+
+    // A screenshot taken with the CRT on (and zoomed) has neither.
+    assert_eq!(render_column(&mut f, true), plain);
 }
