@@ -4,6 +4,7 @@ members = [
     "niri-ipc",
     "newt-speak",
     "niri-visual-tests",
+    "newt-caret",
 ]
 
 [workspace.package]

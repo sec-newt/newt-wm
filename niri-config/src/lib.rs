@@ -93,6 +93,7 @@ pub struct Config {
     pub blur: Blur,
     pub gestures: Gestures,
     pub zoom: Zoom,
+    pub locate_pointer: LocatePointer,
     pub minimize: Minimize,
     pub screen_filter: ScreenFilter,
     pub speech: Speech,
@@ -223,6 +224,7 @@ where
                 "blur" => m_merge!(blur),
                 "gestures" => m_merge!(gestures),
                 "zoom" => m_merge!(zoom),
+                "locate-pointer" => m_merge!(locate_pointer),
                 "minimize" => m_merge!(minimize),
                 "screen-filter" => m_merge!(screen_filter),
                 "speech" => m_merge!(speech),
@@ -824,6 +826,17 @@ mod tests {
             let bind = c.binds.0.first().unwrap();
             assert_eq!(bind.action, Action::SetZoom(FloatOrInt(want)));
         }
+    }
+
+    #[test]
+    fn parse_locate_pointer() {
+        let c = Config::parse_mem("locate-pointer { color \"#ff0000\"; size 400; }").unwrap();
+        assert_eq!(c.locate_pointer.size, 400.0);
+        assert_eq!(
+            c.locate_pointer.color,
+            Color::from_rgba8_unpremul(255, 0, 0, 255)
+        );
+        assert!(Config::parse_mem("locate-pointer { size 10; }").is_err());
     }
 
     #[test]
@@ -1787,6 +1800,7 @@ mod tests {
             hotkey_overlay: HotkeyOverlay {
                 skip_at_startup: true,
                 hide_not_bound: false,
+                text_size: 14,
             },
             config_notification: ConfigNotification {
                 disable_failed: false,
@@ -1987,6 +2001,15 @@ mod tests {
             zoom: Zoom {
                 step: 1.0,
                 max: 10.0,
+            },
+            locate_pointer: LocatePointer {
+                color: Color {
+                    r: 1.0,
+                    g: 0.85,
+                    b: 0.0,
+                    a: 1.0,
+                },
+                size: 250.0,
             },
             minimize: Minimize {
                 restore_to_original_workspace: false,

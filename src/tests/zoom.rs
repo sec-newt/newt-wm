@@ -1,5 +1,6 @@
 use niri_config::binds::Action;
 use niri_config::FloatOrInt;
+use smithay::utils::Point;
 
 use super::*;
 
@@ -95,4 +96,134 @@ fn zoom_action_refreshes_focal_after_output_readd() {
     assert_eq!(state.zoom.target(), 2.0);
     let focal = state.zoom.focal();
     assert_eq!((focal.x, focal.y), (640., 360.));
+}
+
+fn open_window(f: &mut Fixture, w: u16, h: u16) {
+    let id = f.add_client();
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.set_size(w, h);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+}
+
+#[test]
+fn zoom_to_window_fills_the_screen_width() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 640, 400);
+    f.niri_complete_animations();
+
+    f.niri_state().do_action(Action::ZoomToWindow, false);
+    f.niri_complete_animations();
+
+    let o = f.niri_output(1);
+    let niri = f.niri();
+    let rect = niri
+        .layout
+        .monitor_for_output(&o)
+        .unwrap()
+        .active_tile_visual_rectangle()
+        .unwrap();
+    let state = &niri.output_state[&o];
+    let level = state.zoom.current();
+    assert!((level - 1920. / rect.size.w).abs() < 1e-6, "level {level}");
+
+    let focal = state.zoom.focal();
+    let left = crate::zoom::map_to_screen(rect.loc, focal, level);
+    let right = crate::zoom::map_to_screen(rect.loc + rect.size.to_point(), focal, level);
+    assert!(left.x.abs() < 1e-6 && (right.x - 1920.).abs() < 1e-6);
+    // Taller than the screen at this level, so the top of the window is kept in view.
+    assert!(rect.size.h * level > 1080.);
+    assert!(left.y.abs() < 1e-6, "top {}", left.y);
+
+    // The cursor sits on the focal point, so the view stays put until it moves.
+    let pointer = niri.seat.get_pointer().unwrap().current_location();
+    assert_eq!((pointer.x, pointer.y), (focal.x, focal.y));
+}
+
+#[test]
+fn zoom_to_window_without_a_window_does_nothing() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    f.niri_state().do_action(Action::ZoomToWindow, false);
+    f.niri_complete_animations();
+    let o = f.niri_output(1);
+    assert_eq!(f.niri().output_state[&o].zoom.current(), 1.0);
+}
+
+#[test]
+fn locate_pointer_rings_then_stops() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    f.niri_state().do_action(Action::LocatePointer, false);
+    assert!(f.niri().locate_pointer.are_animations_ongoing());
+    f.niri_complete_animations();
+    assert!(!f.niri().locate_pointer.are_animations_ongoing());
+}
+
+#[test]
+fn ipc_zoom_to_window_and_locate_pointer_round_trip() {
+    use niri_config::binds::Action as C;
+    assert_eq!(C::from(niri_ipc::Action::ZoomToWindow {}), C::ZoomToWindow);
+    assert_eq!(
+        C::from(niri_ipc::Action::LocatePointer {}),
+        C::LocatePointer
+    );
+}
+
+#[test]
+fn zoom_follow_rect_brings_a_caret_into_view() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 640, 400);
+    f.niri_complete_animations();
+    let o = f.niri_output(1);
+
+    // Without zoom there is nothing to pan.
+    let caret = |id| Action::ZoomFollowRect {
+        id,
+        rect: (600, 300, 2, 20),
+    };
+    let before = f.niri().output_state[&o].zoom.focal();
+    f.niri_state().do_action(caret(None), false);
+    assert_eq!(f.niri().output_state[&o].zoom.focal(), before);
+
+    // Zoom in around the top-left corner, so the caret is off screen.
+    f.niri_state().move_cursor(Point::from((0., 0.)));
+    f.niri_state()
+        .do_action(Action::SetZoom(FloatOrInt(4.0)), false);
+    f.niri_complete_animations();
+
+    let window = f
+        .niri()
+        .layout
+        .monitor_for_output(&o)
+        .unwrap()
+        .active_window_rectangle()
+        .unwrap();
+    let id = f.niri().layout.focus().unwrap().id().get();
+    // A stale window id is ignored.
+    f.niri_state().do_action(caret(Some(id + 1)), false);
+    assert_eq!(
+        f.niri().output_state[&o].zoom.focal(),
+        Point::from((0., 0.))
+    );
+
+    f.niri_state().do_action(caret(Some(id)), false);
+    let niri = f.niri();
+    let focal = niri.output_state[&o].zoom.focal();
+    // The test window's surface starts at its geometry.
+    let top_left = window.loc + Point::from((600., 300.));
+    let p = crate::zoom::map_to_screen(top_left, focal, 4.0);
+    assert!(
+        (0. ..=1920.).contains(&p.x) && (0. ..=1080.).contains(&p.y),
+        "{p:?}"
+    );
+    let pointer = niri.seat.get_pointer().unwrap().current_location();
+    assert_eq!((pointer.x, pointer.y), (focal.x, focal.y));
 }

@@ -920,6 +920,31 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg())]
         level: f64,
     },
+    /// Zoom the focused output so the focused window fills its width.
+    ZoomToWindow {},
+    /// Draw a shrinking ring around the cursor to show where it is.
+    LocatePointer {},
+    /// Pan the zoom so a rectangle in the focused window stays in view, such as a text caret.
+    ///
+    /// The rectangle is relative to the window's surface, as toolkits report it. Does nothing
+    /// when the output isn't zoomed. Used by `newt-caret`.
+    ZoomFollowRect {
+        /// Only act if this window is still focused.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: Option<u64>,
+        /// Left edge of the rectangle.
+        #[cfg_attr(feature = "clap", arg(long))]
+        x: i32,
+        /// Top edge of the rectangle.
+        #[cfg_attr(feature = "clap", arg(long))]
+        y: i32,
+        /// Width of the rectangle.
+        #[cfg_attr(feature = "clap", arg(long, default_value_t = 1))]
+        width: i32,
+        /// Height of the rectangle.
+        #[cfg_attr(feature = "clap", arg(long, default_value_t = 1))]
+        height: i32,
+    },
     /// Toggle inverting the colors of the whole screen.
     ToggleInvert {},
     /// Turn on a keybinding mode.
