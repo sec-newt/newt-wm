@@ -49,6 +49,7 @@ clipboard {
 hotkey-overlay {
     skip-at-startup
     hide-not-bound
+    text-size 14
 }
 
 config-notification {
@@ -311,6 +312,22 @@ hotkey-overlay {
     hide-not-bound
 }
 ```
+
+#### `text-size`
+
+Font size of the overlay text, in logical pixels, from 8 to 72. The default is 14.
+If a long list would not fit on the screen at that size, the text is made smaller until it does.
+
+```kdl
+hotkey-overlay {
+    text-size 24
+}
+```
+
+#### Inside a mode
+
+When `show-hotkey-overlay` runs while a [mode](./Configuration:-Modes.md) is on, the overlay lists only that mode's keys, in config order, titled with the mode's name.
+Running it does not count as the one key of a one-shot mode, so the mode stays on and you can still press the key you were looking for.
 
 You can customize which binds the hotkey overlay shows using the [`hotkey-overlay-title` property](./Configuration:-Key-Bindings.md#custom-hotkey-overlay-titles).
 

@@ -920,6 +920,10 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg())]
         level: f64,
     },
+    /// Zoom the focused output so the focused window fills its width.
+    ZoomToWindow {},
+    /// Draw a shrinking ring around the cursor to show where it is.
+    LocatePointer {},
     /// Toggle inverting the colors of the whole screen.
     ToggleInvert {},
     /// Turn on a keybinding mode.

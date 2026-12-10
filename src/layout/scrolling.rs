@@ -2544,6 +2544,13 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     ///
     /// During animations, assumes the final view position.
     pub fn active_tile_visual_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
+        let view = Rectangle::from_size(self.view_size);
+        view.intersection(self.active_tile_rectangle()?)
+    }
+
+    /// The whole active tile in the workspace view, also the parts outside the view, assuming
+    /// the final view position.
+    pub fn active_tile_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
         let col = self.columns.get(self.active_column_idx)?;
 
         let final_view_offset = self.view_offset.target();
@@ -2552,11 +2559,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         let (tile, tile_off) = col.tiles().nth(col.active_tile_idx).unwrap();
 
         let tile_pos = view_off + tile_off;
-        let tile_size = tile.tile_size();
-        let tile_rect = Rectangle::new(tile_pos, tile_size);
-
-        let view = Rectangle::from_size(self.view_size);
-        view.intersection(tile_rect)
+        Some(Rectangle::new(tile_pos, tile.tile_size()))
     }
 
     pub fn popup_target_rect(&self, id: &W::Id) -> Option<Rectangle<f64, Logical>> {
