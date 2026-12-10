@@ -176,7 +176,8 @@ mode "a11y" {
         Equal { zoom-in; }
         Minus { zoom-out; }
 
-        // Zoom so the focused window fills the screen width; Escape then zoom-out or 0 resets.
+        // Zoom so the focused window fills the screen width. Press 0 to reset before Escape:
+        // outside this mode 0 is not a zoom key.
         Z { zoom-to-window; }
         "0" { zoom-reset; }
         // Draw rings around the pointer to find it.

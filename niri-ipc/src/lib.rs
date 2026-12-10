@@ -920,7 +920,7 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg())]
         level: f64,
     },
-    /// Zoom the output under the cursor so the focused window fills its width.
+    /// Zoom the focused output so the focused window fills its width.
     ZoomToWindow {},
     /// Draw a shrinking ring around the cursor to show where it is.
     LocatePointer {},

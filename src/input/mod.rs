@@ -644,14 +644,14 @@ impl State {
                 .find_mode(name)
                 .is_some_and(|mode| mode.binds.iter().any(|b| b.key == bind.key))
         });
-        // Entering a mode, or asking which keys a mode has, never ends the mode.
+        // Entering a mode, or asking which keys a mode has, doesn't use up a one-shot mode.
         let keeps_mode = matches!(
             bind.action,
             Action::EnterMode(_) | Action::ShowHotkeyOverlay
         );
         let exit_mode = bind.exit_mode;
 
-        if !self.run_bind(bind) || keeps_mode {
+        if !self.run_bind(bind) {
             return;
         }
 
@@ -671,7 +671,7 @@ impl State {
         }
 
         // Only the mode's own binds end a one-shot mode.
-        if !own_mode_bind {
+        if !own_mode_bind || keeps_mode {
             return;
         }
 
@@ -2342,7 +2342,7 @@ impl State {
             Action::SetZoom(FloatOrInt(level)) => self.zoom_action(|_, cfg| clamp_zoom(level, cfg)),
             Action::ZoomToWindow => self.zoom_to_window(),
             Action::LocatePointer => {
-                if self.niri.pointer_visibility == PointerVisibility::Hidden {
+                if !self.niri.pointer_visibility.is_visible() {
                     self.niri.pointer_visibility = PointerVisibility::Visible;
                 }
                 self.niri.locate_pointer.start(self.niri.clock.clone());
@@ -2609,7 +2609,7 @@ impl State {
             .niri
             .layout
             .monitor_for_output(&output)
-            .and_then(|mon| mon.active_tile_visual_rectangle())
+            .and_then(|mon| mon.active_tile_rectangle())
         else {
             return;
         };
@@ -2620,8 +2620,15 @@ impl State {
         let (level, focal) = fit_rect(rect, output_size(&output), &zoom_cfg);
 
         if self.niri.tablet_cursor_location.is_none() {
+            // The focal point can sit on the output's far edge, which belongs to the next
+            // output; keep the cursor on this one.
+            let size = output_size(&output);
+            let inside = Point::from((
+                focal.x.min((size.w - 1.).max(0.)),
+                focal.y.min((size.h - 1.).max(0.)),
+            ));
             let output_loc = self.niri.global_space.output_geometry(&output).unwrap().loc;
-            self.move_cursor(focal + output_loc.to_f64());
+            self.move_cursor(inside + output_loc.to_f64());
         }
 
         let clock = self.niri.clock.clone();

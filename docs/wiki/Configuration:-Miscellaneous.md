@@ -315,7 +315,8 @@ hotkey-overlay {
 
 #### `text-size`
 
-Font size of the overlay text, in points, from 8 to 72. The default is 14.
+Font size of the overlay text, in logical pixels, from 8 to 72. The default is 14.
+If a long list would not fit on the screen at that size, the text is made smaller until it does.
 
 ```kdl
 hotkey-overlay {
