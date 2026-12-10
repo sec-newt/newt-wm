@@ -348,6 +348,12 @@ impl<W: LayoutElement> FloatingSpace<W> {
     /// Returns the geometry of the active tile relative to and clamped to the working area.
     ///
     /// During animations, assumes the final tile position.
+    /// The whole active tile, also the parts outside the working area.
+    pub fn active_tile_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
+        let (tile, offset) = self.tiles_with_offsets().next()?;
+        Some(Rectangle::new(offset, tile.tile_size()))
+    }
+
     pub fn active_tile_visual_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
         let (tile, offset) = self.tiles_with_offsets().next()?;
 

@@ -1609,6 +1609,15 @@ impl<W: LayoutElement> Workspace<W> {
         floating.chain(scrolling)
     }
 
+    /// The whole active tile, also the parts off screen.
+    pub fn active_tile_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
+        if self.floating_is_active.get() {
+            self.floating.active_tile_rectangle()
+        } else {
+            self.scrolling.active_tile_rectangle()
+        }
+    }
+
     pub fn active_tile_visual_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
         if self.floating_is_active.get() {
             self.floating.active_tile_visual_rectangle()

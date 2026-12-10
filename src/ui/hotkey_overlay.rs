@@ -25,6 +25,7 @@ const PADDING: i32 = 8;
 const FONT: &str = "sans";
 const BORDER: i32 = 4;
 const LINE_INTERVAL: i32 = 2;
+const MIN_TEXT_SIZE: f64 = 8.;
 const TITLE: &str = "Important Hotkeys";
 
 pub struct HotkeyOverlay {
@@ -38,6 +39,8 @@ pub struct HotkeyOverlay {
 
 pub struct RenderedOverlay {
     buffer: Option<TextureBuffer<GlesTexture>>,
+    /// Logical output height the overlay was fitted to.
+    fit_height: i32,
 }
 
 impl HotkeyOverlay {
@@ -105,7 +108,9 @@ impl HotkeyOverlay {
         // FIXME: should probably use the working area rather than view size.
         let weak = output.downgrade();
         if let Some(rendered) = buffers.get(&weak) {
-            if let Some(buffer) = &rendered.buffer {
+            if rendered.fit_height != output_size.h.round() as i32 {
+                buffers.remove(&weak);
+            } else if let Some(buffer) = &rendered.buffer {
                 if buffer.texture_scale() != Scale::from(scale) {
                     buffers.remove(&weak);
                 }
@@ -120,8 +125,12 @@ impl HotkeyOverlay {
                 self.mod_key,
                 self.mode.as_deref(),
                 scale,
+                output_size.h.round() as i32,
             )
-            .unwrap_or_else(|_| RenderedOverlay { buffer: None })
+            .unwrap_or_else(|_| RenderedOverlay {
+                buffer: None,
+                fit_height: output_size.h.round() as i32,
+            })
         });
         let buffer = rendered.buffer.as_ref()?;
 
@@ -395,6 +404,7 @@ fn render(
     mod_key: ModKey,
     mode: Option<&str>,
     scale: f64,
+    output_height: i32,
 ) -> anyhow::Result<RenderedOverlay> {
     let _span = tracy_client::span!("hotkey_overlay::render");
 
@@ -423,12 +433,24 @@ fn render(
         })
         .collect::<Vec<_>>();
 
+    // The overlay (plus its border) should fit on the output; if a long list doesn't fit at the
+    // configured text size, shrink the text until it does (down to a floor of 8).
+    let max_height = to_physical_precise_round::<i32>(scale, output_height - BORDER * 2);
+    let mut text_size = f64::from(config.hotkey_overlay.text_size);
     let mut font = FontDescription::from_string(FONT);
-    let text_size = f64::from(config.hotkey_overlay.text_size);
-    font.set_absolute_size(to_physical_precise_round(
-        scale,
-        text_size * f64::from(pango::SCALE),
-    ));
+    loop {
+        font.set_absolute_size(to_physical_precise_round(
+            scale,
+            text_size * f64::from(pango::SCALE),
+        ));
+        let height = measure_height(&font, &heading, &strings, padding, line_interval)?;
+        if height <= max_height || text_size <= MIN_TEXT_SIZE {
+            break;
+        }
+        let shrunk = text_size * f64::from(max_height) / f64::from(height);
+        // Always make progress, layout height isn't exactly linear in the font size.
+        text_size = shrunk.min(text_size - 0.5).max(MIN_TEXT_SIZE);
+    }
 
     let surface = ImageSurface::create(cairo::Format::ARgb32, 0, 0)?;
     let cr = cairo::Context::new(&surface)?;
@@ -546,6 +568,7 @@ fn render(
     )?;
 
     Ok(RenderedOverlay {
+        fit_height: output_height,
         buffer: Some(buffer),
     })
 }
@@ -1023,4 +1046,41 @@ mod tests {
             @" Super + P : Hello"
         );
     }
+}
+
+/// Height in physical pixels of the overlay contents (without the border) at the given font.
+fn measure_height(
+    font: &FontDescription,
+    heading: &str,
+    strings: &[(String, String)],
+    padding: i32,
+    line_interval: i32,
+) -> anyhow::Result<i32> {
+    let surface = ImageSurface::create(cairo::Format::ARgb32, 0, 0)?;
+    let cr = cairo::Context::new(&surface)?;
+    let layout = pangocairo::functions::create_layout(&cr);
+    layout.context().set_round_glyph_positions(false);
+    layout.set_font_description(Some(font));
+
+    let bold = AttrList::new();
+    bold.insert(AttrInt::new_weight(Weight::Bold));
+    layout.set_attributes(Some(&bold));
+    layout.set_text(heading);
+    let mut height = layout.pixel_size().1 + padding * 3;
+
+    let mono = AttrList::new();
+    mono.insert(AttrString::new_family("Monospace"));
+    for (i, (key, action)) in strings.iter().enumerate() {
+        layout.set_attributes(Some(&mono));
+        layout.set_text(key);
+        let key_h = layout.pixel_size().1;
+        layout.set_attributes(None);
+        layout.set_markup(action);
+        let act_h = layout.pixel_size().1;
+        height += max(key_h, act_h);
+        if i > 0 {
+            height += line_interval;
+        }
+    }
+    Ok(height)
 }
