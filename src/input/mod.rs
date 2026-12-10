@@ -2398,6 +2398,14 @@ impl State {
                 self.niri.screen_filter.invert = !self.niri.screen_filter.invert;
                 self.niri.queue_redraw_all();
             }
+            Action::NoticeAdd(req) => self.notice_add(*req),
+            Action::NoticeJump(n) => self.notice_jump(n),
+            Action::NoticeDismiss => self.notice_dismiss(),
+            Action::NoticeDismissAll => self.notice_dismiss_all(),
+            Action::ToggleNotices => self.toggle_notices(),
+            Action::ToggleNoticeSound => {
+                self.niri.notices.muted = !self.niri.notices.muted;
+            }
             Action::ToggleScreenDim => {
                 self.niri.screen_filter.dim = !self.niri.screen_filter.dim;
                 self.niri.queue_redraw_all();
@@ -4860,7 +4868,7 @@ fn should_reset_pointer_inactivity_timer<I: InputBackend>(event: &InputEvent<I>)
     )
 }
 
-fn allowed_when_locked(action: &Action) -> bool {
+pub(crate) fn allowed_when_locked(action: &Action) -> bool {
     matches!(
         action,
         Action::Quit(_)
@@ -4880,6 +4888,9 @@ fn allowed_when_locked(action: &Action) -> bool {
             | Action::ToggleScreenDim
             | Action::ScreenDimOn
             | Action::ScreenDimOff
+            // A badge raised while locked (a sudo prompt) waits for the unlock.
+            | Action::NoticeAdd(_)
+            | Action::ToggleNoticeSound
     )
 }
 

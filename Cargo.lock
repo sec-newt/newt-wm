@@ -2234,6 +2234,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "newt-notice"
+version = "26.4.0"
+dependencies = [
+ "anyhow",
+ "futures-lite",
+ "niri-ipc",
+ "serde",
+ "toml",
+ "zbus",
+]
+
+[[package]]
 name = "niri"
 version = "26.4.0"
 dependencies = [

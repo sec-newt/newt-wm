@@ -366,6 +366,13 @@ pub enum Action {
     ZoomReset,
     SetZoom(#[knuffel(argument)] FloatOrInt<1, 100>),
     ToggleInvert,
+    #[knuffel(skip)]
+    NoticeAdd(Box<NoticeRequest>),
+    NoticeJump(#[knuffel(argument, default = 1)] usize),
+    NoticeDismiss,
+    NoticeDismissAll,
+    ToggleNotices,
+    ToggleNoticeSound,
     EnterMode(#[knuffel(argument)] String),
     ExitMode,
     MinimizeWindow(#[knuffel(property(name = "id"))] Option<u64>),
@@ -721,6 +728,30 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::ZoomReset {} => Self::ZoomReset,
             niri_ipc::Action::SetZoom { level } => Self::SetZoom(FloatOrInt(level)),
             niri_ipc::Action::ToggleInvert {} => Self::ToggleInvert,
+            niri_ipc::Action::NoticeAdd {
+                app,
+                label,
+                priority,
+                key,
+                window_id,
+                app_id,
+                icon,
+                silent,
+            } => Self::NoticeAdd(Box::new(NoticeRequest {
+                key: key.unwrap_or_else(|| app.clone()),
+                app,
+                label,
+                priority,
+                window_id,
+                app_id,
+                icon,
+                silent,
+            })),
+            niri_ipc::Action::NoticeJump { n } => Self::NoticeJump(n),
+            niri_ipc::Action::NoticeDismiss {} => Self::NoticeDismiss,
+            niri_ipc::Action::NoticeDismissAll {} => Self::NoticeDismissAll,
+            niri_ipc::Action::ToggleNotices {} => Self::ToggleNotices,
+            niri_ipc::Action::ToggleNoticeSound {} => Self::ToggleNoticeSound,
             niri_ipc::Action::EnterMode { name } => Self::EnterMode(name),
             niri_ipc::Action::ExitMode {} => Self::ExitMode,
             niri_ipc::Action::MinimizeWindow { id } => Self::MinimizeWindow(id),
@@ -1170,4 +1201,17 @@ mod tests {
             ]
         );
     }
+}
+
+/// A request to add an attention badge, from `notice-add`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoticeRequest {
+    pub app: String,
+    pub label: String,
+    pub priority: niri_ipc::NoticePriority,
+    pub key: String,
+    pub window_id: Option<u64>,
+    pub app_id: Option<String>,
+    pub icon: Option<String>,
+    pub silent: bool,
 }

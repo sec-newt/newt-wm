@@ -455,6 +455,10 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             let casts = state.casts.casts.values().cloned().collect();
             Response::Casts(casts)
         }
+        Request::Notices => {
+            let state = ctx.event_stream_state.borrow();
+            Response::Notices(state.notices.notices.clone())
+        }
     };
 
     Ok(response)
@@ -973,6 +977,20 @@ impl State {
             state.apply(event.clone());
             server.send_event(event);
         }
+    }
+
+    pub fn ipc_refresh_notices(&mut self) {
+        let Some(server) = &self.niri.ipc_server else {
+            return;
+        };
+        let notices = self.niri.notices.to_ipc();
+        let mut state = server.event_stream_state.borrow_mut();
+        if state.notices.notices == notices {
+            return;
+        }
+        let event = Event::NoticesChanged { notices };
+        state.apply(event.clone());
+        server.send_event(event);
     }
 
     pub fn ipc_config_loaded(&mut self, failed: bool) {

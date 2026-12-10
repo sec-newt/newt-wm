@@ -49,6 +49,7 @@ pub fn handle_msg(mut msg: Msg, json: bool) -> anyhow::Result<()> {
         Msg::RequestError => Request::ReturnError,
         Msg::OverviewState => Request::OverviewState,
         Msg::Casts => Request::Casts,
+        Msg::Notices => Request::Notices,
     };
 
     let mut socket = Socket::connect().context("error connecting to the niri socket")?;
@@ -509,6 +510,9 @@ pub fn handle_msg(mut msg: Msg, json: bool) -> anyhow::Result<()> {
                     Event::CastStopped { stream_id } => {
                         println!("Cast stopped: stream id {stream_id}");
                     }
+                    Event::NoticesChanged { notices } => {
+                        println!("Notices changed: {} waiting", notices.len());
+                    }
                 }
             }
         }
@@ -551,6 +555,36 @@ pub fn handle_msg(mut msg: Msg, json: bool) -> anyhow::Result<()> {
             for cast in casts {
                 print_cast(&cast);
                 println!();
+            }
+        }
+        Msg::Notices => {
+            let Response::Notices(notices) = response else {
+                bail!("unexpected response: expected Notices, got {response:?}");
+            };
+
+            if json {
+                let notices =
+                    serde_json::to_string(&notices).context("error formatting response")?;
+                println!("{notices}");
+                return Ok(());
+            }
+
+            if notices.is_empty() {
+                println!("Nothing is waiting.");
+                return Ok(());
+            }
+            for (n, notice) in notices.iter().enumerate() {
+                let priority = match notice.priority {
+                    niri_ipc::NoticePriority::Urgent => "urgent",
+                    niri_ipc::NoticePriority::Normal => "normal",
+                    niri_ipc::NoticePriority::Low => "low",
+                };
+                let label = if notice.label.is_empty() {
+                    &notice.app
+                } else {
+                    &notice.label
+                };
+                println!("{}. [{priority}] {label}", n + 1);
             }
         }
     }

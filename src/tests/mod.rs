@@ -11,6 +11,7 @@ mod fullscreen;
 mod layer_shell;
 mod minimize;
 mod modes;
+mod notice;
 mod remove_output;
 mod scratchpad;
 mod screen_filter;
