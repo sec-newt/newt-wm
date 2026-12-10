@@ -1362,6 +1362,17 @@ impl<W: LayoutElement> Monitor<W> {
         self.active_workspace_ref().active_tile_visual_rectangle()
     }
 
+    /// The active window's own geometry (without borders), relative to the output.
+    ///
+    /// During animations, assumes the final view position.
+    pub fn active_window_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
+        if self.overview_open {
+            return None;
+        }
+
+        self.active_workspace_ref().active_window_rectangle()
+    }
+
     fn workspace_size(&self, zoom: f64) -> Size<f64, Logical> {
         let ws_size = self.view_size.upscale(zoom);
         let scale = self.scale.fractional_scale();

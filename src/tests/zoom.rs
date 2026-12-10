@@ -1,5 +1,6 @@
 use niri_config::binds::Action;
 use niri_config::FloatOrInt;
+use smithay::utils::Point;
 
 use super::*;
 
@@ -173,4 +174,56 @@ fn ipc_zoom_to_window_and_locate_pointer_round_trip() {
         C::from(niri_ipc::Action::LocatePointer {}),
         C::LocatePointer
     );
+}
+
+#[test]
+fn zoom_follow_rect_brings_a_caret_into_view() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 640, 400);
+    f.niri_complete_animations();
+    let o = f.niri_output(1);
+
+    // Without zoom there is nothing to pan.
+    let caret = |id| Action::ZoomFollowRect {
+        id,
+        rect: (600, 300, 2, 20),
+    };
+    let before = f.niri().output_state[&o].zoom.focal();
+    f.niri_state().do_action(caret(None), false);
+    assert_eq!(f.niri().output_state[&o].zoom.focal(), before);
+
+    // Zoom in around the top-left corner, so the caret is off screen.
+    f.niri_state().move_cursor(Point::from((0., 0.)));
+    f.niri_state()
+        .do_action(Action::SetZoom(FloatOrInt(4.0)), false);
+    f.niri_complete_animations();
+
+    let window = f
+        .niri()
+        .layout
+        .monitor_for_output(&o)
+        .unwrap()
+        .active_window_rectangle()
+        .unwrap();
+    let id = f.niri().layout.focus().unwrap().id().get();
+    // A stale window id is ignored.
+    f.niri_state().do_action(caret(Some(id + 1)), false);
+    assert_eq!(
+        f.niri().output_state[&o].zoom.focal(),
+        Point::from((0., 0.))
+    );
+
+    f.niri_state().do_action(caret(Some(id)), false);
+    let niri = f.niri();
+    let focal = niri.output_state[&o].zoom.focal();
+    // The test window's surface starts at its geometry.
+    let top_left = window.loc + Point::from((600., 300.));
+    let p = crate::zoom::map_to_screen(top_left, focal, 4.0);
+    assert!(
+        (0. ..=1920.).contains(&p.x) && (0. ..=1080.).contains(&p.y),
+        "{p:?}"
+    );
+    let pointer = niri.seat.get_pointer().unwrap().current_location();
+    assert_eq!((pointer.x, pointer.y), (focal.x, focal.y));
 }
