@@ -317,6 +317,7 @@ mode "a11y" {
 // Choose the voice in Speech Dispatcher (`spd-conf`), for example a Piper voice.
 spawn-at-startup "newt-speak"
 speech {
+    backend "piper"           // Piper voice, kept loaded; unloads after 10 idle minutes
     volume 0                  // newt-speak's own volume, -100..100
     announce-focus false      // A in A11Y mode turns this on until the next login
     announce-workspace true

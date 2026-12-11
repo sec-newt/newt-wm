@@ -11,6 +11,12 @@ pub struct Speech {
     pub backend: SpeechBackend,
     /// The program the `command` backend runs, with the text as its last argument.
     pub command: Option<String>,
+    /// The `.onnx` voice the `piper` backend uses. Unset: the first voice found in
+    /// `~/.local/share/piper-voices`.
+    pub piper_voice: Option<String>,
+    /// Seconds of silence before the `piper` backend unloads its voice to free memory; 0 keeps
+    /// it loaded.
+    pub piper_unload_after_secs: u32,
     /// newt-speak's own volume, -100 to 100.
     pub volume: i32,
     /// Speaking rate, -100 to 100.
@@ -34,6 +40,8 @@ impl Default for Speech {
             off: false,
             backend: SpeechBackend::SpeechDispatcher,
             command: None,
+            piper_voice: None,
+            piper_unload_after_secs: 600,
             volume: 0,
             rate: 0,
             announce_focus: false,
@@ -55,6 +63,8 @@ pub enum SpeechBackend {
     SpeechDispatcher,
     /// Any program, run with the text as its last argument.
     Command,
+    /// The Piper neural voice, kept loaded and streamed so speech starts at once.
+    Piper,
 }
 
 #[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
@@ -65,6 +75,10 @@ pub struct SpeechPart {
     pub backend: Option<SpeechBackend>,
     #[knuffel(child, unwrap(argument))]
     pub command: Option<String>,
+    #[knuffel(child, unwrap(argument))]
+    pub piper_voice: Option<String>,
+    #[knuffel(child, unwrap(argument))]
+    pub piper_unload_after_secs: Option<u32>,
     #[knuffel(child, unwrap(argument))]
     pub volume: Option<FloatOrInt<-100, 100>>,
     #[knuffel(child, unwrap(argument))]
@@ -105,6 +119,12 @@ impl MergeWith<SpeechPart> for Speech {
         if part.command.is_some() {
             self.command.clone_from(&part.command);
         }
+        if part.piper_voice.is_some() {
+            self.piper_voice.clone_from(&part.piper_voice);
+        }
+        if let Some(v) = part.piper_unload_after_secs {
+            self.piper_unload_after_secs = v;
+        }
         if let Some(v) = part.volume {
             self.volume = v.0.round() as i32;
         }
@@ -142,6 +162,8 @@ mod tests {
                 off
                 backend "command"
                 command "tts-speak.sh"
+                piper-voice "~/voices/en_GB-alba-medium.onnx"
+                piper-unload-after-secs 0
                 volume -20
                 rate 35
                 announce-focus
@@ -162,6 +184,8 @@ mod tests {
                 off: true,
                 backend: SpeechBackend::Command,
                 command: Some("tts-speak.sh".to_owned()),
+                piper_voice: Some("~/voices/en_GB-alba-medium.onnx".to_owned()),
+                piper_unload_after_secs: 0,
                 volume: -20,
                 rate: 35,
                 announce_focus: true,
@@ -174,6 +198,14 @@ mod tests {
                 quiet_when_orca: false,
             }
         );
+    }
+
+    #[test]
+    fn piper_backend() {
+        let c = Config::parse_mem("speech {\n backend \"piper\"\n}").unwrap();
+        assert_eq!(c.speech.backend, SpeechBackend::Piper);
+        assert_eq!(c.speech.piper_voice, None);
+        assert_eq!(c.speech.piper_unload_after_secs, 600);
     }
 
     #[test]
