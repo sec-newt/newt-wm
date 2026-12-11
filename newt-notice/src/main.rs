@@ -331,6 +331,7 @@ mod tests {
             is_urgent: urgent,
             is_minimized: false,
             scratchpad: None,
+            is_scratchpad_hidden: false,
             layout: niri_ipc::WindowLayout {
                 pos_in_scrolling_layout: None,
                 tile_size: (0., 0.),
