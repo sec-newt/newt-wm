@@ -151,7 +151,16 @@ async fn follow(
         None => text.caret_offset().await.ok().filter(|&offset| offset >= 0),
     };
     if offset.is_none() {
-        if in_popup_menu(conn, &accessible).await {
+        let parent = parent_of(conn, &accessible).await;
+        // Menu titles in a menu bar have the role `Menu` too, but their parent is the `MenuBar`.
+        let in_popup_menu = parent.is_some_and(|(role, _)| role == Role::Menu);
+        // A row in a GTK list or tree: GTK places the cell's box to the right of its text (it
+        // adds the expander column again), so outline the whole row across the list instead.
+        let widget = match parent {
+            Some((Role::TreeTable, table)) => widget.map(|cell| row_across(cell, table)),
+            _ => widget,
+        };
+        if in_popup_menu {
             // Menu items are laid out in their own popup surface, so their window coordinates
             // don't place them on the window; drop the old outline rather than leave it over
             // the menu.
@@ -207,24 +216,43 @@ async fn follow(
     send(action)
 }
 
-/// Whether `item` sits in a popup menu (a drop-down or context menu, or a combo box list), as
-/// opposed to the window itself, like a menu bar title.
-async fn in_popup_menu(conn: &zbus::Connection, item: &AccessibleProxy<'_>) -> bool {
-    let Ok(parent) = item.parent().await else {
-        return false;
-    };
-    let parent = AccessibleProxy::builder(conn)
+/// The role of `item`'s parent, and the parent's box in window coordinates if it has one.
+async fn parent_of(
+    conn: &zbus::Connection,
+    item: &AccessibleProxy<'_>,
+) -> Option<(Role, Option<Rect>)> {
+    let parent = item.parent().await.ok()?;
+    let accessible = AccessibleProxy::builder(conn)
         .destination(parent.name.clone())
-        .and_then(|b| b.path(parent.path.clone()))
-        .map(|b| b.cache_properties(CacheProperties::No));
-    let Ok(parent) = parent else {
-        return false;
+        .ok()?
+        .path(parent.path.clone())
+        .ok()?
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
+        .ok()?;
+    let role = accessible.get_role().await.ok()?;
+    let extents = match ComponentProxy::builder(conn)
+        .destination(parent.name.clone())
+        .ok()?
+        .path(parent.path.clone())
+        .ok()?
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
+    {
+        Ok(component) => component.get_extents(CoordType::Window).await.ok(),
+        Err(_) => None,
     };
-    let Ok(parent) = parent.build().await else {
-        return false;
-    };
-    // Menu titles in a menu bar have the role `Menu` too, but their parent is the `MenuBar`.
-    parent.get_role().await.is_ok_and(|role| role == Role::Menu)
+    Some((role, extents))
+}
+
+/// A list row: the cell's top and height, across the list's full width.
+fn row_across(cell: Rect, table: Option<Rect>) -> Rect {
+    match table.filter(|t| t.2 > 0 && t.3 > 0) {
+        Some((tx, _, tw, _)) => (tx, cell.1, tw, cell.3),
+        None => cell,
+    }
 }
 
 fn debug(message: std::fmt::Arguments) {
@@ -354,6 +382,20 @@ mod tests {
         assert_eq!(
             clamp_into((50, 2156, 1, 19), Some((0, 0, 0, 0))),
             (50, 2156, 1, 19)
+        );
+    }
+
+    #[test]
+    fn list_rows_span_the_list() {
+        // gtk3-demo's sidebar: the cell's box starts 20 px right of its text.
+        assert_eq!(
+            row_across((67, 97, 194, 23), Some((27, 71, 236, 919))),
+            (27, 97, 236, 23)
+        );
+        assert_eq!(row_across((67, 97, 194, 23), None), (67, 97, 194, 23));
+        assert_eq!(
+            row_across((67, 97, 194, 23), Some((0, 0, 0, 0))),
+            (67, 97, 194, 23)
         );
     }
 

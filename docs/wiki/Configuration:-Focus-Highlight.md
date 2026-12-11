@@ -81,6 +81,7 @@ Add `--no-follow` to draw it without panning the zoom.
 
 - It works with apps that support accessibility: GTK, Qt, Firefox, Chromium and LibreOffice. Electron apps such as Discord and VS Code only report their controls with their accessibility switch on (`--force-renderer-accessibility`).
 - Open menus and the drop-down lists of combo boxes aren't outlined yet: their items are laid out in a separate popup, and newt-caret can't place them on the window. While focus is in such a menu, the highlight is hidden.
+- In GTK lists and trees (such as a file chooser's sidebar), the whole row is outlined across the list. GTK reports a row's cell a little to the right of its text, so outlining just the cell wouldn't line up.
 - When a window's own focus moves to its main area, some apps report the whole window as focused. The highlight skips anything that covers nearly the whole window.
 - If the app scrolls the focused control without moving focus, the outline stays where the control was until focus moves again.
 - Set `NEWT_CARET_DEBUG=1` when starting `newt-caret` to print each position it sends.
