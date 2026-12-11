@@ -3876,6 +3876,15 @@ impl Niri {
 
     /// Draws the Newt Notice badges under the pointer, if the pointer is on this output and
     /// the focused window isn't fullscreen.
+    /// Whether `mapped` holds the keyboard focus (not a layer-shell surface or other UI).
+    pub fn keyboard_focus_is_window(&self, mapped: &Mapped) -> bool {
+        matches!(
+            &self.keyboard_focus,
+            KeyboardFocus::Layout { surface: Some(surface) }
+                if surface == mapped.toplevel().wl_surface()
+        )
+    }
+
     fn render_focus_highlight<R: NiriRenderer>(
         &self,
         renderer: &mut R,
@@ -3892,7 +3901,10 @@ impl Niri {
         let Some((mapped, focus_output)) = self.layout.focus_with_output() else {
             return;
         };
-        if focus_output != output || mapped.id().get() != target.window_id {
+        if focus_output != output
+            || mapped.id().get() != target.window_id
+            || !self.keyboard_focus_is_window(mapped)
+        {
             return;
         }
         if config.only_when_zoomed

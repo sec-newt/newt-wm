@@ -1395,7 +1395,8 @@ impl<W: LayoutElement> Monitor<W> {
                 visible.then(|| (geo, tile, pos))
             })
             .map(|(geo, tile, pos)| {
-                let loc = geo.loc + (pos + tile.window_loc()).upscale(zoom);
+                // `baba-is-float` bobs the tile when drawing it; follow it.
+                let loc = geo.loc + (pos + tile.bob_offset() + tile.window_loc()).upscale(zoom);
                 (Rectangle::new(loc, tile.window_size().upscale(zoom)), zoom)
             })
     }

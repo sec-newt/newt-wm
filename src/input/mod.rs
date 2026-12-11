@@ -2726,6 +2726,10 @@ impl State {
         if id.is_some_and(|id| id != window_id) {
             return;
         }
+        // A late report for a window that no longer has the keyboard (a launcher took it).
+        if !self.niri.keyboard_focus_is_window(mapped) {
+            return;
+        }
         let (x, y, w, h) = rect;
         let target = focus_highlight::Target {
             window_id,
@@ -2738,7 +2742,9 @@ impl State {
             self.niri.queue_redraw_all();
         }
         let config = self.niri.config.borrow().focus_highlight;
-        if config.zoom_follow && !no_follow {
+        // A highlight that is turned off doesn't move the view either.
+        let shown = !config.off && !self.niri.focus_highlight.disabled;
+        if shown && config.zoom_follow && !no_follow {
             self.zoom_follow_rect(Some(window_id), rect);
         }
     }

@@ -180,6 +180,11 @@ async fn follow(
                 height,
                 no_follow: caret_offset.is_some(),
             })?;
+        } else {
+            // Nothing worth outlining (say, a view covering the whole window): don't leave the
+            // previous control's outline behind.
+            debug(format_args!("window {id}: focused widget not outlined"));
+            send(Action::FocusHighlightClear {})?;
         }
     }
     let Some(offset) = caret_offset else {

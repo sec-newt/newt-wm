@@ -132,6 +132,41 @@ fn zoom_follow_off_only_draws() {
 }
 
 #[test]
+fn turned_off_highlight_does_not_pan() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 640, 400);
+    f.niri_complete_animations();
+    let o = f.niri_output(1);
+    let id = focused_id(&mut f);
+    f.niri_state().move_cursor(Point::from((0., 0.)));
+    f.niri_state()
+        .do_action(Action::SetZoom(FloatOrInt(4.0)), false);
+    f.niri_complete_animations();
+
+    f.niri_state()
+        .do_action(Action::ToggleFocusHighlight, false);
+    f.niri_state().do_action(highlight(Some(id), false), false);
+    assert_eq!(
+        f.niri().output_state[&o].zoom.focal(),
+        Point::from((0., 0.))
+    );
+}
+
+#[test]
+fn report_is_ignored_when_the_window_lacks_keyboard_focus() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 640, 400);
+    f.niri_complete_animations();
+    let id = focused_id(&mut f);
+    // Something else (here the screenshot UI; a launcher works the same way) has the keyboard.
+    f.niri().keyboard_focus = crate::niri::KeyboardFocus::ScreenshotUi;
+    f.niri_state().do_action(highlight(Some(id), false), false);
+    assert_eq!(f.niri().focus_highlight.target(), None);
+}
+
+#[test]
 fn toggle_turns_it_off_and_on() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
