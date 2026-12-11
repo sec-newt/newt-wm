@@ -949,6 +949,35 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long, default_value_t = 1))]
         height: i32,
     },
+    /// Outline a control in the focused window, such as the focused button (focus highlight).
+    ///
+    /// The rectangle is relative to the window's surface, as toolkits report it. When zoomed in,
+    /// the view also pans to keep it in sight, unless `no-follow` is set. Used by `newt-caret`.
+    FocusHighlight {
+        /// Only act if this window is still focused.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: Option<u64>,
+        /// Left edge of the rectangle.
+        #[cfg_attr(feature = "clap", arg(long))]
+        x: i32,
+        /// Top edge of the rectangle.
+        #[cfg_attr(feature = "clap", arg(long))]
+        y: i32,
+        /// Width of the rectangle.
+        #[cfg_attr(feature = "clap", arg(long))]
+        width: i32,
+        /// Height of the rectangle.
+        #[cfg_attr(feature = "clap", arg(long))]
+        height: i32,
+        /// Only draw it; don't pan the zoom.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        no_follow: bool,
+    },
+    /// Remove the focus highlight until the next one arrives.
+    FocusHighlightClear {},
+    /// Turn the focus highlight off or back on.
+    ToggleFocusHighlight {},
     /// Toggle inverting the colors of the whole screen.
     ToggleInvert {},
     /// Add an attention badge under the pointer (Newt Notice).

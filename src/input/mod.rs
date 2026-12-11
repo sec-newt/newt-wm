@@ -51,6 +51,7 @@ use crate::layout::scrolling::ScrollDirection;
 use crate::layout::{ActivateWindow, LayoutElement as _};
 use crate::modes::{is_modifier_keysym, ActiveMode};
 use crate::niri::{CastTarget, PointerVisibility, State};
+use crate::ui::focus_highlight;
 use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
 use crate::utils::spawning::{spawn, spawn_sh};
@@ -2342,6 +2343,20 @@ impl State {
             Action::SetZoom(FloatOrInt(level)) => self.zoom_action(|_, cfg| clamp_zoom(level, cfg)),
             Action::ZoomToWindow => self.zoom_to_window(),
             Action::ZoomFollowRect { id, rect } => self.zoom_follow_rect(id, rect),
+            Action::FocusHighlight {
+                id,
+                rect,
+                no_follow,
+            } => self.focus_highlight(id, rect, no_follow),
+            Action::FocusHighlightClear => {
+                if self.niri.focus_highlight.set_target(None) {
+                    self.niri.queue_redraw_all();
+                }
+            }
+            Action::ToggleFocusHighlight => {
+                self.niri.focus_highlight.disabled = !self.niri.focus_highlight.disabled;
+                self.niri.queue_redraw_all();
+            }
             Action::LocatePointer => {
                 if !self.niri.pointer_visibility.is_visible() {
                     self.niri.pointer_visibility = PointerVisibility::Visible;
@@ -2703,7 +2718,48 @@ impl State {
         self.niri.queue_redraw(&output);
     }
 
+    fn focus_highlight(&mut self, id: Option<u64>, rect: (i32, i32, i32, i32), no_follow: bool) {
+        let Some((mapped, _)) = self.niri.layout.focus_with_output() else {
+            return;
+        };
+        let window_id = mapped.id().get();
+        if id.is_some_and(|id| id != window_id) {
+            return;
+        }
+        // A late report for a window that no longer has the keyboard (a launcher took it).
+        if !self.niri.keyboard_focus_is_window(mapped) {
+            return;
+        }
+        let (x, y, w, h) = rect;
+        let target = focus_highlight::Target {
+            window_id,
+            rect: Rectangle::new(
+                Point::from((f64::from(x), f64::from(y))),
+                Size::from((f64::from(w.max(1)), f64::from(h.max(1)))),
+            ),
+        };
+        if self.niri.focus_highlight.set_target(Some(target)) {
+            self.niri.queue_redraw_all();
+        }
+        let config = self.niri.config.borrow().focus_highlight;
+        // A highlight that is turned off doesn't move the view either.
+        let shown = !config.off && !self.niri.focus_highlight.disabled;
+        if shown && config.zoom_follow && !no_follow {
+            self.zoom_follow_rect(Some(window_id), rect);
+        }
+    }
+
+    /// With `keyboard-only`, the mouse moving hides the focus highlight.
+    fn hide_focus_highlight_for_pointer(&mut self) {
+        if self.niri.config.borrow().focus_highlight.keyboard_only
+            && self.niri.focus_highlight.set_target(None)
+        {
+            self.niri.queue_redraw_all();
+        }
+    }
+
     fn on_pointer_motion<I: InputBackend>(&mut self, event: I::PointerMotionEvent) {
+        self.hide_focus_highlight_for_pointer();
         let was_inside_hot_corner = self.niri.pointer_inside_hot_corner;
         // Any of the early returns here mean that the pointer is not inside the hot corner.
         self.niri.pointer_inside_hot_corner = false;
@@ -2959,6 +3015,7 @@ impl State {
         &mut self,
         event: I::PointerMotionAbsoluteEvent,
     ) {
+        self.hide_focus_highlight_for_pointer();
         let was_inside_hot_corner = self.niri.pointer_inside_hot_corner;
         // Any of the early returns here mean that the pointer is not inside the hot corner.
         self.niri.pointer_inside_hot_corner = false;

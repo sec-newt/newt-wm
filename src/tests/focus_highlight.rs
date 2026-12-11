@@ -1,0 +1,203 @@
+use niri_config::binds::Action;
+use niri_config::FloatOrInt;
+use smithay::utils::Point;
+
+use super::client::ClientId;
+use super::*;
+
+fn open_window(f: &mut Fixture, w: u16, h: u16) -> ClientId {
+    let id = f.add_client();
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.set_size(w, h);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    id
+}
+
+fn highlight(id: Option<u64>, no_follow: bool) -> Action {
+    Action::FocusHighlight {
+        id,
+        rect: (600, 300, 120, 30),
+        no_follow,
+    }
+}
+
+fn focused_id(f: &mut Fixture) -> u64 {
+    f.niri().layout.focus().unwrap().id().get()
+}
+
+#[test]
+fn highlight_is_kept_for_the_focused_window_only() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 640, 400);
+    f.niri_complete_animations();
+    let id = focused_id(&mut f);
+
+    f.niri_state()
+        .do_action(highlight(Some(id + 1), false), false);
+    assert_eq!(f.niri().focus_highlight.target(), None, "stale window id");
+
+    f.niri_state().do_action(highlight(Some(id), false), false);
+    let target = f.niri().focus_highlight.target().unwrap();
+    assert_eq!(target.window_id, id);
+    assert_eq!(target.rect.loc, Point::from((600., 300.)));
+    assert_eq!((target.rect.size.w, target.rect.size.h), (120., 30.));
+
+    f.niri_state().do_action(Action::FocusHighlightClear, false);
+    assert_eq!(f.niri().focus_highlight.target(), None);
+}
+
+#[test]
+fn focusing_another_window_clears_the_highlight() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 640, 400);
+    open_window(&mut f, 640, 400);
+    f.niri_complete_animations();
+    let id = focused_id(&mut f);
+    f.niri_state().do_action(highlight(Some(id), false), false);
+    assert!(f.niri().focus_highlight.target().is_some());
+
+    f.niri_state().do_action(Action::FocusColumnLeft, false);
+    f.niri_state().update_keyboard_focus();
+    assert_ne!(focused_id(&mut f), id);
+    assert_eq!(f.niri().focus_highlight.target(), None);
+}
+
+#[test]
+fn highlight_is_drawn_where_the_window_is() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 640, 400);
+    f.niri_complete_animations();
+    let o = f.niri_output(1);
+    let niri = f.niri();
+    let mapped = niri.layout.focus().unwrap();
+    let mon = niri.layout.monitor_for_output(&o).unwrap();
+    let (drawn, zoom) = mon.window_render_rectangle(&mapped.window).unwrap();
+    assert_eq!(zoom, 1.);
+    assert_eq!(drawn, mon.active_window_rectangle().unwrap());
+}
+
+#[test]
+fn highlight_pans_the_zoom_unless_told_not_to() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 640, 400);
+    f.niri_complete_animations();
+    let o = f.niri_output(1);
+    let id = focused_id(&mut f);
+
+    // Zoom in around the top-left corner, so the control is off screen.
+    f.niri_state().move_cursor(Point::from((0., 0.)));
+    f.niri_state()
+        .do_action(Action::SetZoom(FloatOrInt(4.0)), false);
+    f.niri_complete_animations();
+    let origin = Point::from((0., 0.));
+
+    f.niri_state().do_action(highlight(Some(id), true), false);
+    assert_eq!(f.niri().output_state[&o].zoom.focal(), origin, "no-follow");
+
+    f.niri_state().do_action(highlight(Some(id), false), false);
+    assert_ne!(f.niri().output_state[&o].zoom.focal(), origin);
+}
+
+#[test]
+fn zoom_follow_off_only_draws() {
+    let mut f = Fixture::with_config(
+        niri_config::Config::parse_mem("focus-highlight {\n zoom-follow false\n}").unwrap(),
+    );
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 640, 400);
+    f.niri_complete_animations();
+    let o = f.niri_output(1);
+    let id = focused_id(&mut f);
+    f.niri_state().move_cursor(Point::from((0., 0.)));
+    f.niri_state()
+        .do_action(Action::SetZoom(FloatOrInt(4.0)), false);
+    f.niri_complete_animations();
+
+    f.niri_state().do_action(highlight(Some(id), false), false);
+    assert_eq!(
+        f.niri().output_state[&o].zoom.focal(),
+        Point::from((0., 0.))
+    );
+    assert!(f.niri().focus_highlight.target().is_some());
+}
+
+#[test]
+fn turned_off_highlight_does_not_pan() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 640, 400);
+    f.niri_complete_animations();
+    let o = f.niri_output(1);
+    let id = focused_id(&mut f);
+    f.niri_state().move_cursor(Point::from((0., 0.)));
+    f.niri_state()
+        .do_action(Action::SetZoom(FloatOrInt(4.0)), false);
+    f.niri_complete_animations();
+
+    f.niri_state()
+        .do_action(Action::ToggleFocusHighlight, false);
+    f.niri_state().do_action(highlight(Some(id), false), false);
+    assert_eq!(
+        f.niri().output_state[&o].zoom.focal(),
+        Point::from((0., 0.))
+    );
+}
+
+#[test]
+fn report_is_ignored_when_the_window_lacks_keyboard_focus() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 640, 400);
+    f.niri_complete_animations();
+    let id = focused_id(&mut f);
+    // Something else (here the screenshot UI; a launcher works the same way) has the keyboard.
+    f.niri().keyboard_focus = crate::niri::KeyboardFocus::ScreenshotUi;
+    f.niri_state().do_action(highlight(Some(id), false), false);
+    assert_eq!(f.niri().focus_highlight.target(), None);
+}
+
+#[test]
+fn toggle_turns_it_off_and_on() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    f.niri_state()
+        .do_action(Action::ToggleFocusHighlight, false);
+    assert!(f.niri().focus_highlight.disabled);
+    f.niri_state()
+        .do_action(Action::ToggleFocusHighlight, false);
+    assert!(!f.niri().focus_highlight.disabled);
+}
+
+#[test]
+fn ipc_round_trip() {
+    use niri_config::binds::Action as C;
+    assert_eq!(
+        C::from(niri_ipc::Action::FocusHighlight {
+            id: Some(3),
+            x: 1,
+            y: 2,
+            width: 3,
+            height: 4,
+            no_follow: true,
+        }),
+        C::FocusHighlight {
+            id: Some(3),
+            rect: (1, 2, 3, 4),
+            no_follow: true,
+        }
+    );
+    assert_eq!(
+        C::from(niri_ipc::Action::ToggleFocusHighlight {}),
+        C::ToggleFocusHighlight
+    );
+}

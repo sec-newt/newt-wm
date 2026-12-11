@@ -98,6 +98,7 @@ pub struct Config {
     pub gestures: Gestures,
     pub zoom: Zoom,
     pub locate_pointer: LocatePointer,
+    pub focus_highlight: FocusHighlight,
     pub minimize: Minimize,
     pub screen_filter: ScreenFilter,
     pub speech: Speech,
@@ -230,6 +231,7 @@ where
                 "gestures" => m_merge!(gestures),
                 "zoom" => m_merge!(zoom),
                 "locate-pointer" => m_merge!(locate_pointer),
+                "focus-highlight" => m_merge!(focus_highlight),
                 "minimize" => m_merge!(minimize),
                 "screen-filter" => m_merge!(screen_filter),
                 "speech" => m_merge!(speech),
@@ -916,6 +918,31 @@ mod tests {
             Color::from_rgba8_unpremul(255, 0, 0, 255)
         );
         assert!(Config::parse_mem("locate-pointer { size 10; }").is_err());
+    }
+
+    #[test]
+    fn parse_focus_highlight() {
+        let c = Config::parse_mem(
+            r##"
+            focus-highlight {
+                shape "underline"
+                color "#00ff00"
+                width 6
+                padding 0
+                only-when-zoomed
+                keyboard-only
+                zoom-follow false
+            }
+            "##,
+        )
+        .unwrap();
+        let f = c.focus_highlight;
+        assert_eq!(f.shape, FocusHighlightShape::Underline);
+        assert_eq!(f.color, Color::from_rgba8_unpremul(0, 255, 0, 255));
+        assert_eq!((f.width, f.padding), (6., 0.));
+        assert!(f.only_when_zoomed && f.keyboard_only && !f.zoom_follow && !f.off);
+        assert!(Config::parse_mem("focus-highlight {\n width 0\n}").is_err());
+        assert!(Config::parse_mem("focus-highlight {\n shape \"star\"\n}").is_err());
     }
 
     #[test]
@@ -2134,6 +2161,21 @@ mod tests {
                     a: 1.0,
                 },
                 size: 250.0,
+            },
+            focus_highlight: FocusHighlight {
+                off: false,
+                shape: Outline,
+                color: Color {
+                    r: 1.0,
+                    g: 0.7019608,
+                    b: 0.2509804,
+                    a: 1.0,
+                },
+                width: 4.0,
+                padding: 3.0,
+                only_when_zoomed: false,
+                keyboard_only: false,
+                zoom_follow: true,
             },
             minimize: Minimize {
                 restore_to_original_workspace: false,

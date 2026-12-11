@@ -7,8 +7,9 @@ mod server;
 
 mod animations;
 mod floating;
-mod gradient;
+mod focus_highlight;
 mod fullscreen;
+mod gradient;
 mod layer_shell;
 mod minimize;
 mod modes;
