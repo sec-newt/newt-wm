@@ -30,6 +30,8 @@ use crate::ssip::Priority;
 const PLAYER_LATENCY: Duration = Duration::from_millis(200);
 /// A sentence that produces no audio for this long is treated as finished.
 const STUCK: Duration = Duration::from_secs(5);
+/// How often to look again for unloading while a sentence is being made or played.
+const BUSY_RECHECK: Duration = Duration::from_millis(250);
 
 pub struct PiperSpeaker {
     voice: Option<PathBuf>,
@@ -94,11 +96,16 @@ impl Clock {
         self.busy_until().is_some_and(|until| now < until)
     }
 
-    /// When to check again for unloading: `unload_after` after the last activity, but not
-    /// while a sentence is still busy (so the daemon doesn't spin waiting for it).
-    fn unload_check_at(&self, started: Instant, unload_after: Duration) -> Instant {
+    /// When to check again for unloading: `unload_after` after the last activity. While a
+    /// sentence is busy, look again every `BUSY_RECHECK` instead of at once (the daemon would
+    /// spin) or only when it times out (audio that ends early doesn't wake the daemon).
+    fn unload_check_at(&self, started: Instant, unload_after: Duration, now: Instant) -> Instant {
         let idle = self.last_active(started) + unload_after;
-        self.busy_until().map_or(idle, |until| until.max(idle))
+        if self.busy(now) {
+            idle.max(now + BUSY_RECHECK)
+        } else {
+            idle
+        }
     }
 
     /// When the speaker last made a sound, or was asked to; `started` if neither yet.
@@ -295,7 +302,7 @@ impl Speaker for PiperSpeaker {
         let running = self.running.as_ref()?;
         let unload_after = self.unload_after?;
         let clock = running.clock.lock().unwrap();
-        Some(clock.unload_check_at(running.started, unload_after))
+        Some(clock.unload_check_at(running.started, unload_after, Instant::now()))
     }
 
     fn tick(&mut self, now: Instant) {
@@ -501,15 +508,22 @@ mod tests {
         let t0 = Instant::now();
         let mut clock = Clock::new(1000.);
         let after = Duration::from_secs(1);
-        assert_eq!(clock.unload_check_at(t0, after), t0 + after, "idle");
+        assert_eq!(clock.unload_check_at(t0, after, t0), t0 + after, "idle");
 
-        // Waiting on Piper: don't wake (and spin) before the sentence could time out.
+        // Waiting on Piper past the idle deadline: look again soon, but not at once (spin).
         clock.waiting_since = Some(t0);
-        assert_eq!(clock.unload_check_at(t0, after), t0 + STUCK);
+        let late = t0 + Duration::from_secs(2);
+        assert_eq!(clock.unload_check_at(t0, after, late), late + BUSY_RECHECK);
+
+        // Audio came and went: the idle deadline counts from its end, not from the timeout.
+        clock.played(100, t0 + Duration::from_millis(100));
+        let end = clock.end.unwrap();
+        let after_audio = end + PLAYER_LATENCY;
+        assert_eq!(clock.unload_check_at(t0, after, after_audio), end + after);
 
         // Long idle timeout: the idle deadline still wins.
         let after = Duration::from_secs(600);
-        assert_eq!(clock.unload_check_at(t0, after), t0 + after);
+        assert_eq!(clock.unload_check_at(t0, after, t0), end + after);
     }
 
     #[test]
