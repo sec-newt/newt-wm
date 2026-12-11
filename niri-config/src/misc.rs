@@ -277,6 +277,86 @@ impl MergeWith<LocatePointerPart> for LocatePointer {
     }
 }
 
+/// An outline around the focused control (button, field, menu item), like ZoomText's focus
+/// enhancement. `newt-caret` reports where the control is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FocusHighlight {
+    pub off: bool,
+    pub shape: FocusHighlightShape,
+    pub color: Color,
+    /// Line thickness in logical pixels (outline and underline).
+    pub width: f64,
+    /// Gap between the control and the highlight, in logical pixels.
+    pub padding: f64,
+    /// Only show it while the output is zoomed in.
+    pub only_when_zoomed: bool,
+    /// Hide it when the mouse moves, until focus moves with the keyboard again.
+    pub keyboard_only: bool,
+    /// When zoomed in, pan the view to the focused control.
+    pub zoom_follow: bool,
+}
+
+impl Default for FocusHighlight {
+    fn default() -> Self {
+        Self {
+            off: false,
+            shape: FocusHighlightShape::Outline,
+            color: Color::from_rgba8_unpremul(0xff, 0xb3, 0x40, 0xff),
+            width: 4.,
+            padding: 3.,
+            only_when_zoomed: false,
+            keyboard_only: false,
+            zoom_follow: true,
+        }
+    }
+}
+
+#[derive(knuffel::DecodeScalar, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum FocusHighlightShape {
+    /// A frame around the control.
+    #[default]
+    Outline,
+    /// A bar under the control.
+    Underline,
+    /// A see-through block over the control.
+    Block,
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
+pub struct FocusHighlightPart {
+    #[knuffel(child)]
+    pub off: Option<Flag>,
+    #[knuffel(child, unwrap(argument))]
+    pub shape: Option<FocusHighlightShape>,
+    #[knuffel(child)]
+    pub color: Option<Color>,
+    #[knuffel(child, unwrap(argument))]
+    pub width: Option<FloatOrInt<1, 32>>,
+    #[knuffel(child, unwrap(argument))]
+    pub padding: Option<FloatOrInt<0, 64>>,
+    #[knuffel(child)]
+    pub only_when_zoomed: Option<Flag>,
+    #[knuffel(child)]
+    pub keyboard_only: Option<Flag>,
+    #[knuffel(child)]
+    pub zoom_follow: Option<Flag>,
+}
+
+impl MergeWith<FocusHighlightPart> for FocusHighlight {
+    fn merge_with(&mut self, part: &FocusHighlightPart) {
+        merge!(
+            (self, part),
+            off,
+            width,
+            padding,
+            only_when_zoomed,
+            keyboard_only,
+            zoom_follow,
+        );
+        merge_clone!((self, part), shape, color);
+    }
+}
+
 /// Newt Notice: attention badges drawn under the pointer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Notice {

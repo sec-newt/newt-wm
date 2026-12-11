@@ -37,6 +37,7 @@
 * [Animations](./Configuration:-Animations.md)
 * [Gestures](./Configuration:-Gestures.md)
 * [Zoom](./Configuration:-Zoom.md)
+* [Focus Highlight](./Configuration:-Focus-Highlight.md)
 * [Screen Filter](./Configuration:-Screen-Filter.md)
 * [Recent Windows](./Configuration:-Recent-Windows.md)
 * [Minimize](./Configuration:-Minimize.md)

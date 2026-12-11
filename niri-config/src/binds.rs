@@ -373,6 +373,14 @@ pub enum Action {
         rect: (i32, i32, i32, i32),
     },
     LocatePointer,
+    #[knuffel(skip)]
+    FocusHighlight {
+        id: Option<u64>,
+        rect: (i32, i32, i32, i32),
+        no_follow: bool,
+    },
+    FocusHighlightClear,
+    ToggleFocusHighlight,
     ToggleInvert,
     #[knuffel(skip)]
     NoticeAdd(Box<NoticeRequest>),
@@ -750,6 +758,20 @@ impl From<niri_ipc::Action> for Action {
                 rect: (x, y, width, height),
             },
             niri_ipc::Action::LocatePointer {} => Self::LocatePointer,
+            niri_ipc::Action::FocusHighlight {
+                id,
+                x,
+                y,
+                width,
+                height,
+                no_follow,
+            } => Self::FocusHighlight {
+                id,
+                rect: (x, y, width, height),
+                no_follow,
+            },
+            niri_ipc::Action::FocusHighlightClear {} => Self::FocusHighlightClear,
+            niri_ipc::Action::ToggleFocusHighlight {} => Self::ToggleFocusHighlight,
             niri_ipc::Action::ToggleInvert {} => Self::ToggleInvert,
             niri_ipc::Action::NoticeAdd {
                 app,
