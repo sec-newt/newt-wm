@@ -144,6 +144,7 @@ use crate::layout::{
     HitType, Layout, LayoutElement as _, LayoutElementRenderElement, MonitorRenderElement,
 };
 use crate::niri_render_elements;
+use crate::notice::NoticeQueue;
 use crate::protocols::ext_workspace::{self, ExtWorkspaceManagerState};
 use crate::protocols::foreign_toplevel::{self, ForeignToplevelManagerState};
 use crate::protocols::gamma_control::GammaControlManagerState;
@@ -152,6 +153,7 @@ use crate::protocols::output_management::OutputManagementManagerState;
 use crate::protocols::screencopy::{Screencopy, ScreencopyBuffer, ScreencopyManagerState};
 use crate::protocols::virtual_pointer::VirtualPointerManagerState;
 use crate::render_helpers::blur::BlurOptions;
+use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::debug::push_opaque_regions;
 use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenData, OffscreenRenderElement};
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
@@ -172,7 +174,9 @@ use crate::screencasting::Screencasting;
 use crate::ui::config_error_notification::ConfigErrorNotification;
 use crate::ui::exit_confirm_dialog::{ExitConfirmDialog, ExitConfirmDialogRenderElement};
 use crate::ui::hotkey_overlay::HotkeyOverlay;
+use crate::ui::locate_pointer::LocatePointer;
 use crate::ui::mru::{MruCloseRequest, WindowMruUi, WindowMruUiRenderElement};
+use crate::ui::notice_strip::NoticeStrip;
 use crate::ui::screen_transition::{self, ScreenTransition};
 use crate::ui::screenshot_ui::{OutputScreenshot, ScreenshotUi, ScreenshotUiRenderElement};
 use crate::utils::scale::{closest_representable_scale, guess_monitor_scale};
@@ -406,7 +410,13 @@ pub struct Niri {
     pub screenshot_ui: ScreenshotUi,
     pub config_error_notification: ConfigErrorNotification,
     pub hotkey_overlay: HotkeyOverlay,
+    /// Newt Notice attention badges, and their drawing under the pointer.
+    pub notices: NoticeQueue,
+    pub notice_strip: NoticeStrip,
+    /// Timer for the next badge dwell or expiry, with its deadline.
+    pub notice_timer: Option<(RegistrationToken, Duration)>,
     pub exit_confirm_dialog: ExitConfirmDialog,
+    pub locate_pointer: LocatePointer,
 
     pub window_mru_ui: WindowMruUi,
     pub pending_mru_commit: Option<PendingMruCommit>,
@@ -861,6 +871,7 @@ impl State {
         self.refresh_ipc_outputs();
         self.ipc_refresh_layout();
         self.ipc_refresh_keyboard_layout_index();
+        self.refresh_notices();
 
         // Needs to be called after updating the keyboard focus.
         #[cfg(feature = "dbus")]
@@ -1588,6 +1599,11 @@ impl State {
 
         let binds_changed = config.binds != old_config.binds || config.modes != old_config.modes;
         let new_mod_key = self.backend.mod_key(&config);
+        if config.hotkey_overlay != old_config.hotkey_overlay {
+            self.niri
+                .hotkey_overlay
+                .on_hotkey_config_updated(new_mod_key);
+        }
         if new_mod_key != self.backend.mod_key(&old_config) || binds_changed {
             self.niri
                 .hotkey_overlay
@@ -2517,7 +2533,7 @@ impl Niri {
 
         let mut hotkey_overlay = HotkeyOverlay::new(config.clone(), mod_key);
         if !config_.hotkey_overlay.skip_at_startup {
-            hotkey_overlay.show();
+            hotkey_overlay.show(None);
         }
 
         let exit_confirm_dialog = ExitConfirmDialog::new(animation_clock.clone(), config.clone());
@@ -2707,7 +2723,11 @@ impl Niri {
             screenshot_ui,
             config_error_notification,
             hotkey_overlay,
+            notices: NoticeQueue::new(),
+            notice_strip: NoticeStrip::new(),
+            notice_timer: None,
             exit_confirm_dialog,
+            locate_pointer: LocatePointer::new(),
 
             window_mru_ui,
             pending_mru_commit: None,
@@ -3845,6 +3865,43 @@ impl Niri {
         }
     }
 
+    /// Draws the Newt Notice badges under the pointer, if the pointer is on this output and
+    /// the focused window isn't fullscreen.
+    fn render_notice_strip<R: NiriRenderer>(
+        &self,
+        renderer: &mut R,
+        output: &Output,
+        push: &mut dyn FnMut(PrimaryGpuTextureRenderElement),
+    ) {
+        if self
+            .layout
+            .focus()
+            .is_some_and(|m| m.sizing_mode().is_fullscreen())
+        {
+            return;
+        }
+        let output_geo = self.global_space.output_geometry(output).unwrap();
+        let pointer = self
+            .tablet_cursor_location
+            .unwrap_or_else(|| self.seat.get_pointer().unwrap().current_location());
+        if !output_geo.to_f64().contains(pointer) {
+            return;
+        }
+        let pointer = pointer - output_geo.loc.to_f64();
+        let config = self.config.borrow();
+        let scale = output.current_scale().fractional_scale();
+        if let Some(elem) = self.notice_strip.render(
+            renderer,
+            &self.notices,
+            &config.notice,
+            pointer,
+            output_size(output),
+            scale,
+        ) {
+            push(elem);
+        }
+    }
+
     pub fn render_pointer<R: NiriRenderer>(
         &self,
         renderer: &mut R,
@@ -4217,6 +4274,7 @@ impl Niri {
         self.layout.advance_animations();
         self.config_error_notification.advance_animations();
         self.exit_confirm_dialog.advance_animations();
+        self.locate_pointer.advance_animations();
         self.screenshot_ui.advance_animations();
         self.window_mru_ui.advance_animations();
 
@@ -4565,6 +4623,24 @@ impl Niri {
         // The pointer goes on the top.
         if include_pointer && self.pointer_visibility.is_visible() {
             self.render_pointer(ctx.renderer, output, &mut |elem| push(elem.into()));
+
+            // Attention badges just under it, on screen only.
+            if ctx.target == RenderTarget::Output && ctx.display_aids && !self.notices.is_empty() {
+                self.render_notice_strip(ctx.renderer, output, &mut |elem| push(elem.into()));
+            }
+        }
+
+        // Just under it, the find-my-pointer ring, on the live display only.
+        if include_pointer && ctx.display_aids && self.locate_pointer.are_animations_ongoing() {
+            let output_pos = self.global_space.output_geometry(output).unwrap().loc;
+            let pointer = self.cursor_location() - output_pos.to_f64();
+            let config = self.config.borrow().locate_pointer;
+            if let Some(elem) =
+                self.locate_pointer
+                    .render(ctx.renderer, pointer, output_scale.x, &config)
+            {
+                push(elem.into());
+            }
         }
 
         // Next, the screen transition texture.
@@ -4957,6 +5033,7 @@ impl Niri {
             state.unfinished_animations_remain |=
                 self.config_error_notification.are_animations_ongoing();
             state.unfinished_animations_remain |= self.exit_confirm_dialog.are_animations_ongoing();
+            state.unfinished_animations_remain |= self.locate_pointer.are_animations_ongoing();
             state.unfinished_animations_remain |= self.screenshot_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= self.window_mru_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= state.screen_transition.is_some();
@@ -6891,6 +6968,7 @@ niri_render_elements! {
             SolidColorRenderElement
         >>>,
         Pointer = PointerRenderElements<R>,
+        LocatePointer = BorderRenderElement,
         Wayland = WaylandSurfaceRenderElement<R>,
         SolidColor = SolidColorRenderElement,
         ScreenshotUi = ScreenshotUiRenderElement,

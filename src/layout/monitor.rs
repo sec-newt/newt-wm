@@ -1350,12 +1350,32 @@ impl<W: LayoutElement> Monitor<W> {
     /// Returns the geometry of the active tile relative to and clamped to the output.
     ///
     /// During animations, assumes the final view position.
+    /// The whole active tile, also the parts off screen, relative to the output.
+    pub fn active_tile_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
+        if self.overview_open {
+            return None;
+        }
+
+        self.active_workspace_ref().active_tile_rectangle()
+    }
+
     pub fn active_tile_visual_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
         if self.overview_open {
             return None;
         }
 
         self.active_workspace_ref().active_tile_visual_rectangle()
+    }
+
+    /// The active window's own geometry (without borders), relative to the output.
+    ///
+    /// During animations, assumes the final view position.
+    pub fn active_window_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
+        if self.overview_open {
+            return None;
+        }
+
+        self.active_workspace_ref().active_window_rectangle()
     }
 
     fn workspace_size(&self, zoom: f64) -> Size<f64, Logical> {

@@ -2,7 +2,10 @@
 members = [
     "niri-config",
     "niri-ipc",
+    "newt-speak",
     "niri-visual-tests",
+    "newt-caret",
+    "newt-notice",
 ]
 
 [workspace.package]

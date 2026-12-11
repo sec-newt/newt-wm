@@ -9,7 +9,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
-use crate::{Cast, Event, KeyboardLayouts, Window, Workspace};
+use crate::{Cast, Event, KeyboardLayouts, Notice, Window, Workspace};
 
 /// Part of the state communicated via the event stream.
 pub trait EventStreamStatePart {
@@ -52,6 +52,16 @@ pub struct EventStreamState {
 
     /// State of screencasts.
     pub casts: CastsState,
+
+    /// State of the attention badges.
+    pub notices: NoticesState,
+}
+
+/// The attention badges communicated over the event stream.
+#[derive(Debug, Default)]
+pub struct NoticesState {
+    /// The badges, in the order shown.
+    pub notices: Vec<Notice>,
 }
 
 /// The workspaces state communicated over the event stream.
@@ -113,6 +123,7 @@ impl EventStreamStatePart for EventStreamState {
         events.extend(self.mode.replicate());
         events.extend(self.config.replicate());
         events.extend(self.casts.replicate());
+        events.extend(self.notices.replicate());
         events
     }
 
@@ -124,6 +135,7 @@ impl EventStreamStatePart for EventStreamState {
         let event = self.mode.apply(event)?;
         let event = self.config.apply(event)?;
         let event = self.casts.apply(event)?;
+        let event = self.notices.apply(event)?;
         Some(event)
     }
 }
@@ -346,6 +358,22 @@ impl EventStreamStatePart for CastsState {
                 let cast = self.casts.remove(&stream_id);
                 cast.expect("stopped cast was missing from the map");
             }
+            event => return Some(event),
+        }
+        None
+    }
+}
+
+impl EventStreamStatePart for NoticesState {
+    fn replicate(&self) -> Vec<Event> {
+        vec![Event::NoticesChanged {
+            notices: self.notices.clone(),
+        }]
+    }
+
+    fn apply(&mut self, event: Event) -> Option<Event> {
+        match event {
+            Event::NoticesChanged { notices } => self.notices = notices,
             event => return Some(event),
         }
         None

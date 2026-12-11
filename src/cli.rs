@@ -109,6 +109,8 @@ pub enum Msg {
     OverviewState,
     /// List screencasts.
     Casts,
+    /// List the attention badges (Newt Notice), in order.
+    Notices,
 }
 
 #[derive(Clone, Debug, clap::ValueEnum)]

@@ -44,6 +44,7 @@ pub mod modes;
 pub mod output;
 pub mod recent_windows;
 pub mod screen_filter;
+pub mod speech;
 pub mod utils;
 pub mod window_rule;
 pub mod workspace;
@@ -66,6 +67,7 @@ pub use crate::output::{Output, OutputName, Outputs, Position, Vrr};
 use crate::recent_windows::RecentWindowsPart;
 pub use crate::recent_windows::{MruDirection, MruFilter, MruPreviews, MruScope, RecentWindows};
 pub use crate::screen_filter::ScreenFilter;
+pub use crate::speech::{Speech, SpeechBackend};
 pub use crate::utils::FloatOrInt;
 use crate::utils::{Flag, MergeWith as _};
 pub use crate::window_rule::{
@@ -89,13 +91,16 @@ pub struct Config {
     pub screenshot_path: ScreenshotPath,
     pub clipboard: Clipboard,
     pub hotkey_overlay: HotkeyOverlay,
+    pub notice: Notice,
     pub config_notification: ConfigNotification,
     pub animations: Animations,
     pub blur: Blur,
     pub gestures: Gestures,
     pub zoom: Zoom,
+    pub locate_pointer: LocatePointer,
     pub minimize: Minimize,
     pub screen_filter: ScreenFilter,
+    pub speech: Speech,
     pub overview: Overview,
     pub environment: Environment,
     pub xwayland_satellite: XwaylandSatellite,
@@ -218,13 +223,16 @@ where
                 "cursor" => m_merge!(cursor),
                 "clipboard" => m_merge!(clipboard),
                 "hotkey-overlay" => m_merge!(hotkey_overlay),
+                "notice" => m_merge!(notice),
                 "config-notification" => m_merge!(config_notification),
                 "animations" => m_merge!(animations),
                 "blur" => m_merge!(blur),
                 "gestures" => m_merge!(gestures),
                 "zoom" => m_merge!(zoom),
+                "locate-pointer" => m_merge!(locate_pointer),
                 "minimize" => m_merge!(minimize),
                 "screen-filter" => m_merge!(screen_filter),
+                "speech" => m_merge!(speech),
                 "overview" => m_merge!(overview),
                 "xwayland-satellite" => m_merge!(xwayland_satellite),
                 "switch-events" => m_merge!(switch_events),
@@ -564,6 +572,24 @@ impl Config {
 }
 
 impl ConfigPath {
+    /// The file the config is loaded from right now: the explicit path, else the user path if it
+    /// exists, else the system path if that exists, else the user path.
+    pub fn resolved(&self) -> &Path {
+        match self {
+            ConfigPath::Explicit(path) => path,
+            ConfigPath::Regular {
+                user_path,
+                system_path,
+            } => {
+                if !user_path.exists() && system_path.exists() {
+                    system_path
+                } else {
+                    user_path
+                }
+            }
+        }
+    }
+
     /// Loads the config, returns an error if it doesn't exist.
     pub fn load(&self) -> ConfigParseResult<Config, miette::Report> {
         let _span = tracy_client::span!("ConfigPath::load");
@@ -663,6 +689,30 @@ mod tests {
 
     use super::*;
     use crate::animations::{Curve, EasingParams, Kind};
+
+    #[test]
+    fn config_path_resolved() {
+        let dir = std::env::temp_dir().join(format!("newt-config-path-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let user = dir.join("user.kdl");
+        let system = dir.join("system.kdl");
+        let regular = ConfigPath::Regular {
+            user_path: user.clone(),
+            system_path: system.clone(),
+        };
+
+        // Neither exists: the user path, which is where one gets created.
+        assert_eq!(regular.resolved(), user);
+        std::fs::write(&system, "").unwrap();
+        assert_eq!(regular.resolved(), system);
+        std::fs::write(&user, "").unwrap();
+        assert_eq!(regular.resolved(), user);
+
+        let explicit = ConfigPath::Explicit(dir.join("missing.kdl"));
+        assert_eq!(explicit.resolved(), dir.join("missing.kdl"));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn parse_dim_inactive() {
@@ -858,6 +908,17 @@ mod tests {
     }
 
     #[test]
+    fn parse_locate_pointer() {
+        let c = Config::parse_mem("locate-pointer { color \"#ff0000\"; size 400; }").unwrap();
+        assert_eq!(c.locate_pointer.size, 400.0);
+        assert_eq!(
+            c.locate_pointer.color,
+            Color::from_rgba8_unpremul(255, 0, 0, 255)
+        );
+        assert!(Config::parse_mem("locate-pointer { size 10; }").is_err());
+    }
+
+    #[test]
     fn zoom_defaults() {
         let c = Config::parse_mem("").unwrap();
         assert_eq!(c.zoom.step, 1.0);
@@ -966,6 +1027,31 @@ mod tests {
         Config::parse_mem(text)
             .map_err(miette::Report::new)
             .unwrap()
+    }
+
+    #[test]
+    fn parse_notice() {
+        let config = Config::parse_mem(
+            r#"
+            notice {
+                badge-size 24
+                offset 60
+                max-visible 5
+                dwell-ms 1500
+                no-sound
+                sound-command "paplay"
+            }
+            "#,
+        )
+        .unwrap();
+        let n = &config.notice;
+        assert_eq!((n.badge_size, n.offset, n.max_visible), (24., 60., 5));
+        assert_eq!(n.dwell_ms, 1500);
+        assert!(n.no_sound && !n.off);
+        assert_eq!(n.sound_command, "paplay");
+        assert_eq!(n.low_expire_secs, 600);
+
+        assert!(Config::parse_mem("notice { badge-size 2; }").is_err());
     }
 
     #[test]
@@ -1826,6 +1912,19 @@ mod tests {
             hotkey_overlay: HotkeyOverlay {
                 skip_at_startup: true,
                 hide_not_bound: false,
+                text_size: 14,
+            },
+            notice: Notice {
+                off: false,
+                badge_size: 16.0,
+                offset: 40.0,
+                max_visible: 3,
+                dwell_ms: 2000,
+                low_expire_secs: 600,
+                no_sound: false,
+                sound_command: "pw-play",
+                sound_urgent: "/usr/share/sounds/freedesktop/stereo/dialog-warning.oga",
+                sound_normal: "/usr/share/sounds/freedesktop/stereo/message.oga",
             },
             config_notification: ConfigNotification {
                 disable_failed: false,
@@ -2027,6 +2126,15 @@ mod tests {
                 step: 1.0,
                 max: 10.0,
             },
+            locate_pointer: LocatePointer {
+                color: Color {
+                    r: 1.0,
+                    g: 0.85,
+                    b: 0.0,
+                    a: 1.0,
+                },
+                size: 250.0,
+            },
             minimize: Minimize {
                 restore_to_original_workspace: false,
             },
@@ -2051,6 +2159,21 @@ mod tests {
                     },
                     custom_shader: None,
                 },
+            },
+            speech: Speech {
+                off: false,
+                backend: SpeechDispatcher,
+                command: None,
+                volume: 0,
+                rate: 0,
+                announce_focus: false,
+                announce_workspace: true,
+                announce_mode: true,
+                announce_minimize: true,
+                announce_scratchpad: true,
+                focus_delay_ms: 150,
+                max_title_length: 80,
+                quiet_when_orca: true,
             },
             overview: Overview {
                 zoom: 0.5,

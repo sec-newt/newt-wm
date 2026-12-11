@@ -117,6 +117,8 @@ pub enum Request {
     ReturnError,
     /// Request information about the overview.
     OverviewState,
+    /// Request the attention badges (Newt Notice), in order.
+    Notices,
     /// Request information about screencasts.
     Casts,
 }
@@ -165,6 +167,8 @@ pub enum Response {
     OverviewState(Overview),
     /// Information about screencasts.
     Casts(Vec<Cast>),
+    /// The attention badges, in the order shown.
+    Notices(Vec<Notice>),
 }
 
 /// Overview information.
@@ -920,8 +924,76 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg())]
         level: f64,
     },
+    /// Zoom the focused output so the focused window fills its width.
+    ZoomToWindow {},
+    /// Draw a shrinking ring around the cursor to show where it is.
+    LocatePointer {},
+    /// Pan the zoom so a rectangle in the focused window stays in view, such as a text caret.
+    ///
+    /// The rectangle is relative to the window's surface, as toolkits report it. Does nothing
+    /// when the output isn't zoomed. Used by `newt-caret`.
+    ZoomFollowRect {
+        /// Only act if this window is still focused.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: Option<u64>,
+        /// Left edge of the rectangle.
+        #[cfg_attr(feature = "clap", arg(long))]
+        x: i32,
+        /// Top edge of the rectangle.
+        #[cfg_attr(feature = "clap", arg(long))]
+        y: i32,
+        /// Width of the rectangle.
+        #[cfg_attr(feature = "clap", arg(long, default_value_t = 1))]
+        width: i32,
+        /// Height of the rectangle.
+        #[cfg_attr(feature = "clap", arg(long, default_value_t = 1))]
+        height: i32,
+    },
     /// Toggle inverting the colors of the whole screen.
     ToggleInvert {},
+    /// Add an attention badge under the pointer (Newt Notice).
+    ///
+    /// A badge with the same key as one already shown updates it instead of adding another.
+    NoticeAdd {
+        /// Short name of what wants attention, e.g. `terminal`.
+        #[cfg_attr(feature = "clap", arg(long))]
+        app: String,
+        /// Text for screen readers and `niri msg notices`.
+        #[cfg_attr(feature = "clap", arg(long, default_value_t))]
+        label: String,
+        /// How soon it needs you.
+        #[cfg_attr(feature = "clap", arg(long, value_enum, default_value_t))]
+        priority: NoticePriority,
+        /// Badges with the same key replace each other. Defaults to the app.
+        #[cfg_attr(feature = "clap", arg(long))]
+        key: Option<String>,
+        /// Window to jump to.
+        #[cfg_attr(feature = "clap", arg(long))]
+        window_id: Option<u64>,
+        /// App id whose most recent window to jump to, and whose icon to show.
+        #[cfg_attr(feature = "clap", arg(long))]
+        app_id: Option<String>,
+        /// PNG file to show instead of the app's icon.
+        #[cfg_attr(feature = "clap", arg(long))]
+        icon: Option<String>,
+        /// Don't play the alert sound.
+        #[cfg_attr(feature = "clap", arg(long))]
+        silent: bool,
+    },
+    /// Go to the window of the first badge (or the Nth) and remove the badge.
+    NoticeJump {
+        /// Which badge, counting from 1 on the left.
+        #[cfg_attr(feature = "clap", arg(default_value_t = 1))]
+        n: usize,
+    },
+    /// Remove the first badge.
+    NoticeDismiss {},
+    /// Remove every badge.
+    NoticeDismissAll {},
+    /// Hide or show the badges. Badges still collect while hidden.
+    ToggleNotices {},
+    /// Turn the badge alert sounds off or on.
+    ToggleNoticeSound {},
     /// Turn on a keybinding mode.
     EnterMode {
         /// Name of the mode, as defined by a `mode` node in the config.
@@ -1428,6 +1500,11 @@ pub struct Window {
     ///
     /// A window hidden in a scratchpad has no workspace.
     pub scratchpad: Option<String>,
+    /// Whether this window is hidden in its scratchpad.
+    ///
+    /// Tells a hidden scratchpad window apart from a shown one that has no workspace for a
+    /// moment, such as while it is being dragged.
+    pub is_scratchpad_hidden: bool,
     /// Position- and size-related properties of the window.
     pub layout: WindowLayout,
     /// Timestamp when the window was most recently focused.
@@ -1595,6 +1672,39 @@ pub struct LayerSurface {
     pub layer: Layer,
     /// The surface's keyboard interactivity mode.
     pub keyboard_interactivity: LayerSurfaceKeyboardInteractivity,
+}
+
+/// How soon an attention badge needs the user.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
+#[serde(rename_all = "kebab-case")]
+pub enum NoticePriority {
+    /// Always first, never cleared by looking at the window, its own sound.
+    Urgent,
+    /// Ordered by age.
+    #[default]
+    Normal,
+    /// Goes away on its own after a while.
+    Low,
+}
+
+/// An attention badge shown under the pointer (Newt Notice).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct Notice {
+    /// Unique id of this badge.
+    pub id: u64,
+    /// Short name of what wants attention.
+    pub app: String,
+    /// Description for screen readers.
+    pub label: String,
+    /// How soon it needs the user.
+    pub priority: NoticePriority,
+    /// Window a jump goes to, if known.
+    pub window_id: Option<u64>,
+    /// App id whose most recent window a jump goes to, if known.
+    pub app_id: Option<String>,
 }
 
 /// A screencast.
@@ -1816,6 +1926,11 @@ pub enum Event {
     CastStopped {
         /// Stream ID of the stopped screencast.
         stream_id: u64,
+    },
+    /// The attention badges changed.
+    NoticesChanged {
+        /// All badges, in the order shown.
+        notices: Vec<Notice>,
     },
 }
 

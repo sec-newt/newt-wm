@@ -64,10 +64,22 @@ impl Default for ScreenshotPath {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HotkeyOverlay {
     pub skip_at_startup: bool,
     pub hide_not_bound: bool,
+    /// Text size in logical pixels.
+    pub text_size: u8,
+}
+
+impl Default for HotkeyOverlay {
+    fn default() -> Self {
+        Self {
+            skip_at_startup: false,
+            hide_not_bound: false,
+            text_size: 14,
+        }
+    }
 }
 
 #[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -76,11 +88,45 @@ pub struct HotkeyOverlayPart {
     pub skip_at_startup: Option<Flag>,
     #[knuffel(child)]
     pub hide_not_bound: Option<Flag>,
+    #[knuffel(child, unwrap(argument))]
+    pub text_size: Option<HotkeyOverlayTextSize>,
+}
+
+/// Hotkey overlay text size: 8 to 72 logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HotkeyOverlayTextSize(pub u8);
+
+impl<S: knuffel::traits::ErrorSpan> knuffel::DecodeScalar<S> for HotkeyOverlayTextSize {
+    fn type_check(
+        type_name: &Option<knuffel::span::Spanned<knuffel::ast::TypeName, S>>,
+        ctx: &mut knuffel::decode::Context<S>,
+    ) {
+        <u8 as knuffel::DecodeScalar<S>>::type_check(type_name, ctx);
+    }
+
+    fn raw_decode(
+        val: &knuffel::span::Spanned<knuffel::ast::Literal, S>,
+        ctx: &mut knuffel::decode::Context<S>,
+    ) -> Result<Self, knuffel::errors::DecodeError<S>> {
+        let v = <u8 as knuffel::DecodeScalar<S>>::raw_decode(val, ctx)?;
+        if (8..=72).contains(&v) {
+            Ok(Self(v))
+        } else {
+            ctx.emit_error(knuffel::errors::DecodeError::conversion(
+                val,
+                "text-size must be between 8 and 72",
+            ));
+            Ok(Self(HotkeyOverlay::default().text_size))
+        }
+    }
 }
 
 impl MergeWith<HotkeyOverlayPart> for HotkeyOverlay {
     fn merge_with(&mut self, part: &HotkeyOverlayPart) {
         merge!((self, part), skip_at_startup, hide_not_bound);
+        if let Some(size) = part.text_size {
+            self.text_size = size.0;
+        }
     }
 }
 
@@ -196,5 +242,114 @@ impl MergeWith<XwaylandSatellitePart> for XwaylandSatellite {
         }
 
         merge_clone!((self, part), path);
+    }
+}
+
+/// Look of the ring that `locate-pointer` draws around the cursor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LocatePointer {
+    pub color: Color,
+    /// Radius the ring starts at, in logical pixels.
+    pub size: f64,
+}
+
+impl Default for LocatePointer {
+    fn default() -> Self {
+        Self {
+            color: Color::new_unpremul(1.0, 0.85, 0.0, 1.0),
+            size: 250.,
+        }
+    }
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
+pub struct LocatePointerPart {
+    #[knuffel(child)]
+    pub color: Option<Color>,
+    #[knuffel(child, unwrap(argument))]
+    pub size: Option<FloatOrInt<50, 2000>>,
+}
+
+impl MergeWith<LocatePointerPart> for LocatePointer {
+    fn merge_with(&mut self, part: &LocatePointerPart) {
+        merge!((self, part), size);
+        merge_clone!((self, part), color);
+    }
+}
+
+/// Newt Notice: attention badges drawn under the pointer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notice {
+    pub off: bool,
+    /// Badge size in logical pixels; it grows with zoom, like the cursor.
+    pub badge_size: f64,
+    /// Gap from the pointer tip down to the badges, in logical pixels.
+    pub offset: f64,
+    /// Badges shown before the rest are summed up as "+N".
+    pub max_visible: u8,
+    /// How long a window must stay focused before its normal and low badges clear.
+    pub dwell_ms: u32,
+    /// How long a low-priority badge stays.
+    pub low_expire_secs: u32,
+    pub no_sound: bool,
+    /// Program that plays a sound file given as its last argument.
+    pub sound_command: String,
+    pub sound_urgent: String,
+    pub sound_normal: String,
+}
+
+impl Default for Notice {
+    fn default() -> Self {
+        Self {
+            off: false,
+            badge_size: 16.,
+            offset: 40.,
+            max_visible: 3,
+            dwell_ms: 2000,
+            low_expire_secs: 600,
+            no_sound: false,
+            sound_command: String::from("pw-play"),
+            sound_urgent: String::from("/usr/share/sounds/freedesktop/stereo/dialog-warning.oga"),
+            sound_normal: String::from("/usr/share/sounds/freedesktop/stereo/message.oga"),
+        }
+    }
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
+pub struct NoticePart {
+    #[knuffel(child)]
+    pub off: Option<Flag>,
+    #[knuffel(child, unwrap(argument))]
+    pub badge_size: Option<FloatOrInt<8, 256>>,
+    #[knuffel(child, unwrap(argument))]
+    pub offset: Option<FloatOrInt<0, 500>>,
+    #[knuffel(child, unwrap(argument))]
+    pub max_visible: Option<u8>,
+    #[knuffel(child, unwrap(argument))]
+    pub dwell_ms: Option<u32>,
+    #[knuffel(child, unwrap(argument))]
+    pub low_expire_secs: Option<u32>,
+    #[knuffel(child)]
+    pub no_sound: Option<Flag>,
+    #[knuffel(child, unwrap(argument))]
+    pub sound_command: Option<String>,
+    #[knuffel(child, unwrap(argument))]
+    pub sound_urgent: Option<String>,
+    #[knuffel(child, unwrap(argument))]
+    pub sound_normal: Option<String>,
+}
+
+impl MergeWith<NoticePart> for Notice {
+    fn merge_with(&mut self, part: &NoticePart) {
+        merge!((self, part), off, badge_size, offset, no_sound);
+        merge_clone!(
+            (self, part),
+            max_visible,
+            dwell_ms,
+            low_expire_secs,
+            sound_command,
+            sound_urgent,
+            sound_normal,
+        );
     }
 }

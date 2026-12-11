@@ -31,6 +31,7 @@
 * [Layout](./Configuration:-Layout.md)
 * [Named Workspaces](./Configuration:-Named-Workspaces.md)
 * [Miscellaneous](./Configuration:-Miscellaneous.md)
+* [Newt Notice](./Configuration:-Notice.md)
 * [Window Rules](./Configuration:-Window-Rules.md)
 * [Layer Rules](./Configuration:-Layer-Rules.md)
 * [Animations](./Configuration:-Animations.md)
@@ -40,6 +41,7 @@
 * [Recent Windows](./Configuration:-Recent-Windows.md)
 * [Minimize](./Configuration:-Minimize.md)
 * [Scratchpads](./Configuration:-Scratchpads.md)
+* [Speech](./Configuration:-Speech.md)
 * [Debug Options](./Configuration:-Debug-Options.md)
 * [Include](./Configuration:-Include.md)
 

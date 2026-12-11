@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use niri_config::Zoom;
 use smithay::backend::renderer::element::RenderElementStates;
-use smithay::utils::{Logical, Point, Size};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use crate::animation::{Animation, Clock};
 use crate::render_helpers::offscreen::OffscreenData;
@@ -41,6 +41,89 @@ pub fn map_to_screen(
     zoom: f64,
 ) -> Point<f64, Logical> {
     focal + (p - focal).upscale(zoom)
+}
+
+/// Zoom level and focal point that make `rect` (output-local) fill the width of an output of
+/// `size`, as far as the configured maximum allows.
+///
+/// Along each axis the rect is centered on screen when it fits there, else its start edge is
+/// put at the screen edge, so the top of a tall window stays in view.
+pub fn fit_rect(
+    rect: Rectangle<f64, Logical>,
+    size: Size<f64, Logical>,
+    cfg: &Zoom,
+) -> (f64, Point<f64, Logical>) {
+    let center = Point::from((rect.loc.x + rect.size.w / 2., rect.loc.y + rect.size.h / 2.));
+    let level = if rect.size.w > 0. {
+        clamp_zoom(size.w / rect.size.w, cfg)
+    } else {
+        MIN_ZOOM
+    };
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    if !(level > MIN_ZOOM) {
+        return (MIN_ZOOM, clamp_focal(center, size));
+    }
+    let focal = Point::from((
+        fit_axis(rect.loc.x, rect.size.w, size.w, level),
+        fit_axis(rect.loc.y, rect.size.h, size.h, level),
+    ));
+    (level, clamp_focal(focal, size))
+}
+
+/// Focal coordinate that puts the span `[start, start + len]` on screen at `zoom`.
+fn fit_axis(start: f64, len: f64, extent: f64, zoom: f64) -> f64 {
+    if len * zoom <= extent {
+        // Solves map_to_screen(center) == extent / 2.
+        let center = start + len / 2.;
+        (center * zoom - extent / 2.) / (zoom - 1.)
+    } else {
+        // Solves map_to_screen(start) == 0.
+        start * zoom / (zoom - 1.)
+    }
+}
+
+/// How close, in screen pixels, a followed rect may come to the screen edge before the view pans.
+pub const FOLLOW_MARGIN: f64 = 64.;
+
+/// Focal point that brings `rect` into view at `zoom` with the least panning.
+///
+/// The view stays put while the rect is in view with [`FOLLOW_MARGIN`] to spare; otherwise it
+/// pans just far enough. Used to keep a text caret in view while typing.
+pub fn follow_rect(
+    rect: Rectangle<f64, Logical>,
+    focal: Point<f64, Logical>,
+    zoom: f64,
+    size: Size<f64, Logical>,
+) -> Point<f64, Logical> {
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    if !(zoom > MIN_ZOOM) {
+        return focal;
+    }
+    let focal = clamp_focal(focal, size);
+    let focal = Point::from((
+        follow_axis(rect.loc.x, rect.size.w, focal.x, zoom, size.w),
+        follow_axis(rect.loc.y, rect.size.h, focal.y, zoom, size.h),
+    ));
+    clamp_focal(focal, size)
+}
+
+/// Focal coordinate that brings `[start, start + len]` into view along one axis.
+fn follow_axis(start: f64, len: f64, focal: f64, zoom: f64, extent: f64) -> f64 {
+    // The output-local span on screen: map_from_screen of 0 and of extent.
+    let view_start = focal - focal / zoom;
+    let view_len = extent / zoom;
+    // A margin in output-local units, shrunk so a big rect still fits between the margins.
+    let margin = (FOLLOW_MARGIN / zoom).min(((view_len - len) / 2.).max(0.));
+
+    let new_start = if len + 2. * margin > view_len || start - margin < view_start {
+        start - margin
+    } else if start + len + margin > view_start + view_len {
+        start + len + margin - view_len
+    } else {
+        return focal;
+    };
+    // Solves map_from_screen(0) == new_start.
+    new_start * zoom / (zoom - 1.)
 }
 
 /// Maps an on-screen point back to the output-local point drawn there when zooming around
@@ -365,5 +448,90 @@ mod tests {
             merge_offscreen_states(&outer, None),
             Cow::Borrowed(_)
         ));
+    }
+
+    fn cfg(max: f64) -> Zoom {
+        Zoom { step: 1.0, max }
+    }
+
+    fn on_screen(p: (f64, f64), level: f64, focal: Point<f64, Logical>) -> (f64, f64) {
+        let p = map_to_screen(Point::from(p), focal, level);
+        (p.x, p.y)
+    }
+
+    #[test]
+    fn fit_rect_fills_the_width() {
+        let size = Size::from((1920., 1080.));
+        let rect = Rectangle::new(Point::from((480., 200.)), Size::from((480., 200.)));
+        let (level, focal) = fit_rect(rect, size, &cfg(10.));
+        assert_eq!(level, 4.);
+        let (left, top) = on_screen((480., 200.), level, focal);
+        let (right, bottom) = on_screen((960., 400.), level, focal);
+        assert!(left.abs() < 1e-6 && (right - 1920.).abs() < 1e-6);
+        // Short enough to fit, so it is centered vertically.
+        assert!(((top + bottom) / 2. - 540.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fit_rect_keeps_the_top_of_a_tall_window() {
+        let size = Size::from((1920., 1080.));
+        let rect = Rectangle::new(Point::from((960., 100.)), Size::from((960., 900.)));
+        let (level, focal) = fit_rect(rect, size, &cfg(10.));
+        assert_eq!(level, 2.);
+        let (left, top) = on_screen((960., 100.), level, focal);
+        assert!(left.abs() < 1e-6);
+        assert!(top.abs() < 1e-6);
+    }
+
+    #[test]
+    fn fit_rect_respects_max_and_wide_windows() {
+        let size = Size::from((1920., 1080.));
+        let small = Rectangle::new(Point::from((100., 100.)), Size::from((100., 100.)));
+        let (level, focal) = fit_rect(small, size, &cfg(3.));
+        assert_eq!(level, 3.);
+        let (cx, _) = on_screen((150., 150.), level, focal);
+        assert!((0. ..=1920.).contains(&cx));
+
+        let wide = Rectangle::new(Point::from((0., 0.)), Size::from((1920., 1080.)));
+        assert_eq!(fit_rect(wide, size, &cfg(10.)).0, MIN_ZOOM);
+    }
+
+    fn caret(x: f64, y: f64) -> Rectangle<f64, Logical> {
+        Rectangle::new(Point::from((x, y)), Size::from((2., 20.)))
+    }
+
+    #[test]
+    fn follow_rect_leaves_a_visible_caret_alone() {
+        let size = Size::from((1920., 1080.));
+        let focal = Point::from((960., 540.));
+        // At 2x the view shows 480..1440 by 270..810.
+        assert_eq!(follow_rect(caret(900., 500.), focal, 2., size), focal);
+    }
+
+    #[test]
+    fn follow_rect_pans_just_enough() {
+        let size = Size::from((1920., 1080.));
+        let focal = Point::from((960., 540.));
+        // Past the right edge: the caret ends up the margin away from it.
+        let f = follow_rect(caret(1500., 500.), focal, 2., size);
+        let (right, _) = on_screen((1502., 500.), 2., f);
+        assert!((right - (1920. - FOLLOW_MARGIN)).abs() < 1e-6);
+        assert_eq!(f.y, focal.y);
+        // Above the top edge: the caret top ends up the margin below it.
+        let f = follow_rect(caret(900., 100.), focal, 2., size);
+        let (_, top) = on_screen((900., 100.), 2., f);
+        assert!((top - FOLLOW_MARGIN).abs() < 1e-6);
+        assert_eq!(f.x, focal.x);
+    }
+
+    #[test]
+    fn follow_rect_stays_inside_the_output_and_ignores_no_zoom() {
+        let size = Size::from((1920., 1080.));
+        let focal = Point::from((960., 540.));
+        assert_eq!(follow_rect(caret(5., 5.), focal, 1., size), focal);
+        let f = follow_rect(caret(1919., 1070.), focal, 4., size);
+        assert!(f.x <= 1920. && f.y <= 1080.);
+        let (x, y) = on_screen((1919., 1070.), 4., f);
+        assert!((0. ..=1920.).contains(&x) && (0. ..=1080.).contains(&y));
     }
 }
