@@ -2245,6 +2245,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "newt-speak"
+version = "26.4.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "niri-config",
+ "niri-ipc",
+]
+
+[[package]]
 name = "niri"
 version = "26.4.0"
 dependencies = [

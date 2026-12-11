@@ -40,6 +40,7 @@
 * [Recent Windows](./Configuration:-Recent-Windows.md)
 * [Minimize](./Configuration:-Minimize.md)
 * [Scratchpads](./Configuration:-Scratchpads.md)
+* [Speech](./Configuration:-Speech.md)
 * [Debug Options](./Configuration:-Debug-Options.md)
 * [Include](./Configuration:-Include.md)
 

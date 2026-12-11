@@ -1429,6 +1429,11 @@ pub struct Window {
     ///
     /// A window hidden in a scratchpad has no workspace.
     pub scratchpad: Option<String>,
+    /// Whether this window is hidden in its scratchpad.
+    ///
+    /// Tells a hidden scratchpad window apart from a shown one that has no workspace for a
+    /// moment, such as while it is being dragged.
+    pub is_scratchpad_hidden: bool,
     /// Position- and size-related properties of the window.
     pub layout: WindowLayout,
     /// Timestamp when the window was most recently focused.
