@@ -39,6 +39,7 @@ impl TestCase for GradientOklchIncreasing {
             self.gradient_format,
             Color::new_unpremul(1., 0., 0., 1.),
             Color::new_unpremul(0., 1., 0., 1.),
+            Default::default(),
             0.,
             Rectangle::from_size(area.size),
             0.,

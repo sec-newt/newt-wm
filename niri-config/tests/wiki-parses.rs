@@ -120,4 +120,32 @@ fn black_ice_example_parses() {
         .window_rules
         .iter()
         .any(|r| r.open_in_scratchpad.as_deref() == Some("terminal")));
+
+    // Plan 4: spectrum ring, CRT, spotlight, scan-line open animation.
+    let ring = config.layout.focus_ring;
+    assert_eq!(ring.active_gradient.unwrap().via.colors().len(), 3);
+    assert_eq!(
+        config.screen_filter.crt,
+        niri_config::Crt::default(),
+        "the example writes out the CRT defaults"
+    );
+    assert!(config.window_rules.iter().any(|r| r.spotlight.is_some()
+        && r.matches
+            .iter()
+            .any(|m| m.in_scratchpad == Some(niri_config::InScratchpad::Any(true)))));
+    assert!(config.animations.window_open.custom_shader.is_some());
+    let a11y = config.modes.iter().find(|m| m.name == "a11y").unwrap();
+    assert!(a11y
+        .binds
+        .iter()
+        .any(|b| b.action == niri_config::binds::Action::ToggleCrt));
+}
+
+/// The open shader in black-ice.kdl is the one in black-ice-open.glsl.
+#[test]
+fn black_ice_open_shader_copies_match() {
+    let kdl = include_str!("../../docs/newt/black-ice.kdl");
+    let glsl = include_str!("../../docs/newt/black-ice-open.glsl");
+    let function = &glsl[glsl.find("vec4 open_color").unwrap()..];
+    assert!(kdl.contains(function.trim()));
 }

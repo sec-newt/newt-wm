@@ -329,6 +329,8 @@ fn collect_actions(config: &Config) -> Vec<&Action> {
         &Action::ToggleScreenDim,
         &Action::ScreenDimOn,
         &Action::ScreenDimOff,
+        &Action::ToggleCrt,
+        &Action::CrtOff,
         &Action::ToggleDimInactive,
         &Action::ToggleFocusFlash,
     ] {
@@ -604,6 +606,9 @@ fn action_name(action: &Action) -> String {
         Action::ToggleScreenDim => String::from("Toggle Screen Dim"),
         Action::ScreenDimOn => String::from("Turn Screen Dim On"),
         Action::ScreenDimOff => String::from("Turn Screen Dim Off"),
+        Action::ToggleCrt => String::from("Cycle CRT Screen Effect"),
+        Action::CrtOff => String::from("Turn Off CRT Screen Effect"),
+        Action::SetCrtMode(mode) => format!("Set CRT Screen Effect: {mode:?}"),
         Action::ToggleDimInactive => String::from("Toggle Dimming Unfocused Windows"),
         Action::ToggleFocusFlash => String::from("Toggle Focus Flash"),
         Action::MinimizeWindow(_) => String::from("Minimize Focused Window"),

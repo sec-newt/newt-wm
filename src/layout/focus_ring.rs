@@ -1,4 +1,5 @@
 use std::iter::zip;
+use std::time::Duration;
 
 use niri_config::{CornerRadius, Gradient, GradientRelativeTo};
 use smithay::backend::renderer::element::{Element as _, Kind};
@@ -20,6 +21,11 @@ pub struct FocusRing {
     use_border_shader: bool,
     config: niri_config::FocusRing,
     thicken_corners: bool,
+    /// Animation-clock time for spinning gradients; stays zero (the configured angle) unless the
+    /// owner sets it.
+    spin_time: Duration,
+    /// Whether the gradient drawn by the last update spins.
+    spins: bool,
 }
 
 niri_render_elements! {
@@ -41,6 +47,8 @@ impl FocusRing {
             use_border_shader: false,
             config,
             thicken_corners: true,
+            spin_time: Duration::ZERO,
+            spins: false,
         }
     }
 
@@ -51,6 +59,16 @@ impl FocusRing {
     #[cfg(test)]
     pub fn active_color(&self) -> niri_config::Color {
         self.config.active_color
+    }
+
+    /// Sets the time that spinning gradients take their angle from, for the next update.
+    pub fn set_spin_time(&mut self, time: Duration) {
+        self.spin_time = time;
+    }
+
+    /// Whether the ring is drawn with a spinning gradient, so it needs redrawing every frame.
+    pub fn spins(&self) -> bool {
+        self.spins && !self.config.off
     }
 
     pub fn update_shaders(&mut self) {
@@ -98,9 +116,12 @@ impl FocusRing {
         };
 
         self.use_border_shader = radius != CornerRadius::default() || gradient.is_some();
+        self.spins = gradient.is_some_and(|g| g.spins());
 
         // Set the defaults for solid color + rounded corners.
         let gradient = gradient.unwrap_or_else(|| Gradient::from(color));
+
+        let angle = (gradient.angle_at(self.spin_time) - 90.).to_radians() as f32;
 
         let full_rect = Rectangle::new(Point::from((-width, -width)), self.full_size);
         let gradient_area = match gradient.relative_to {
@@ -191,7 +212,8 @@ impl FocusRing {
                     gradient.in_,
                     gradient.from,
                     gradient.to,
-                    ((gradient.angle as f32) - 90.).to_radians(),
+                    gradient.via,
+                    angle,
                     Rectangle::new(full_rect.loc - loc, full_rect.size),
                     rounded_corner_border_width,
                     radius,
@@ -210,7 +232,8 @@ impl FocusRing {
                 gradient.in_,
                 gradient.from,
                 gradient.to,
-                ((gradient.angle as f32) - 90.).to_radians(),
+                gradient.via,
+                angle,
                 Rectangle::new(full_rect.loc - self.locations[0], full_rect.size),
                 rounded_corner_border_width,
                 radius,

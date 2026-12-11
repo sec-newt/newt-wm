@@ -2432,6 +2432,18 @@ impl State {
                 self.niri.screen_filter.dim = false;
                 self.niri.queue_redraw_all();
             }
+            Action::ToggleCrt => {
+                self.niri.screen_filter.crt = self.niri.screen_filter.crt.next();
+                self.niri.queue_redraw_all();
+            }
+            Action::CrtOff => {
+                self.niri.screen_filter.crt = niri_config::CrtMode::Off;
+                self.niri.queue_redraw_all();
+            }
+            Action::SetCrtMode(mode) => {
+                self.niri.screen_filter.crt = mode;
+                self.niri.queue_redraw_all();
+            }
             Action::ToggleDimInactive => {
                 let toggled = !self.niri.visuals_override.dim_inactive_toggled;
                 self.niri.visuals_override.dim_inactive_toggled = toggled;
@@ -4986,6 +4998,9 @@ pub(crate) fn allowed_when_locked(action: &Action) -> bool {
             | Action::ToggleScreenDim
             | Action::ScreenDimOn
             | Action::ScreenDimOff
+            | Action::ToggleCrt
+            | Action::CrtOff
+            | Action::SetCrtMode(_)
             // A badge raised while locked (a sudo prompt) waits for the unlock.
             | Action::NoticeAdd(_)
             | Action::ToggleNoticeSound
@@ -5009,6 +5024,9 @@ fn allowed_during_screenshot(action: &Action) -> bool {
             | Action::ToggleScreenDim
             | Action::ScreenDimOn
             | Action::ScreenDimOff
+            | Action::ToggleCrt
+            | Action::CrtOff
+            | Action::SetCrtMode(_)
             // The screenshot UI can handle these.
             | Action::MoveColumnLeft
             | Action::MoveColumnLeftOrToMonitorLeft

@@ -379,6 +379,31 @@ layout {
 }
 ```
 
+Up to three middle colour stops go in `via`, as a space-separated list.
+The stops are spaced evenly between `from` and `to`, and the color space from `in` applies between each pair.
+
+```kdl
+layout {
+    focus-ring {
+        // A spectrum: green, cyan, blue, purple, magenta.
+        active-gradient from="#39ff5a" via="#00f0ff #2b6bff #a855ff" to="#ff2bd6" angle=135
+    }
+}
+```
+
+`spin` turns the gradient: the angle starts at `angle` and makes one full turn every `spin` seconds.
+It is `0` (still) by default and works on focus rings and borders.
+While a spinning ring or border is on screen the output redraws every frame, which costs some power; it goes idle again when the window closes or its workspace is out of view.
+With `animations { off; }` the gradient holds still at `angle`.
+
+```kdl
+layout {
+    focus-ring {
+        active-gradient from="#39ff5a" via="#00f0ff #2b6bff #a855ff" to="#ff2bd6" angle=135 spin=9
+    }
+}
+```
+
 ### `shadow`
 
 <sup>Since: 25.02</sup>

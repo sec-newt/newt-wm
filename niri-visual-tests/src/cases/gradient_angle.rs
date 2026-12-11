@@ -58,6 +58,7 @@ impl TestCase for GradientAngle {
             GradientInterpolation::default(),
             Color::new_unpremul(1., 0., 0., 1.),
             Color::new_unpremul(0., 1., 0., 1.),
+            Default::default(),
             self.angle - FRAC_PI_2,
             Rectangle::from_size(area.size),
             0.,

@@ -13,6 +13,7 @@ use smithay::input::keyboard::keysyms::KEY_NoSymbol;
 use smithay::input::keyboard::xkb::{keysym_from_name, KEYSYM_CASE_INSENSITIVE, KEYSYM_NO_FLAGS};
 use smithay::input::keyboard::Keysym;
 
+use crate::crt::CrtMode;
 use crate::recent_windows::{MruDirection, MruFilter, MruScope};
 use crate::utils::{expect_only_children, FloatOrInt, MergeWith};
 
@@ -393,6 +394,9 @@ pub enum Action {
     ToggleScreenDim,
     ScreenDimOn,
     ScreenDimOff,
+    ToggleCrt,
+    CrtOff,
+    SetCrtMode(#[knuffel(argument, str)] CrtMode),
     ToggleDimInactive,
     ToggleFocusFlash,
     ToggleOverview,
@@ -783,6 +787,13 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::ToggleScreenDim {} => Self::ToggleScreenDim,
             niri_ipc::Action::ScreenDimOn {} => Self::ScreenDimOn,
             niri_ipc::Action::ScreenDimOff {} => Self::ScreenDimOff,
+            niri_ipc::Action::ToggleCrt {} => Self::ToggleCrt,
+            niri_ipc::Action::CrtOff {} => Self::CrtOff,
+            niri_ipc::Action::SetCrtMode { mode } => Self::SetCrtMode(match mode {
+                niri_ipc::CrtMode::Off => CrtMode::Off,
+                niri_ipc::CrtMode::Flat => CrtMode::Flat,
+                niri_ipc::CrtMode::Curved => CrtMode::Curved,
+            }),
             niri_ipc::Action::ToggleDimInactive {} => Self::ToggleDimInactive,
             niri_ipc::Action::ToggleFocusFlash {} => Self::ToggleFocusFlash,
             niri_ipc::Action::ToggleOverview {} => Self::ToggleOverview,

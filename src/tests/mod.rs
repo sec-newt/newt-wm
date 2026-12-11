@@ -7,6 +7,7 @@ mod server;
 
 mod animations;
 mod floating;
+mod gradient;
 mod fullscreen;
 mod layer_shell;
 mod minimize;
@@ -15,6 +16,7 @@ mod notice;
 mod remove_output;
 mod scratchpad;
 mod screen_filter;
+mod spotlight;
 mod taskbar;
 mod transactions;
 mod visuals;

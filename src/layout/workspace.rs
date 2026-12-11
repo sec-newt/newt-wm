@@ -22,6 +22,7 @@ use super::scrolling::{
     Column, ColumnWidth, ScrollDirection, ScrollingSpace, ScrollingSpaceRenderElement,
 };
 use super::shadow::Shadow;
+use super::spotlight::{Spotlight, SpotlightRenderElement};
 use super::tile::{Tile, TileRenderSnapshot};
 use super::{
     ActivateWindow, HitType, InsertPosition, InteractiveResizeData, LayoutElement, Options,
@@ -94,6 +95,9 @@ pub struct Workspace<W: LayoutElement> {
     /// This workspace's background.
     background_buffer: SolidColorBuffer,
 
+    /// Dims the workspace behind floating windows with a `spotlight` rule.
+    spotlight: Spotlight,
+
     /// Clock for driving animations.
     pub(super) clock: Clock,
 
@@ -146,6 +150,7 @@ niri_render_elements! {
     WorkspaceRenderElement<R> => {
         Scrolling = ScrollingSpaceRenderElement<R>,
         Floating = FloatingSpaceRenderElement<R>,
+        Spotlight = SpotlightRenderElement,
     }
 }
 
@@ -264,6 +269,7 @@ impl<W: LayoutElement> Workspace<W> {
             working_area,
             shadow: Shadow::new(shadow_config),
             background_buffer: SolidColorBuffer::new(view_size, options.layout.background_color),
+            spotlight: Spotlight::new(clock.clone()),
             output: Some(output),
             clock,
             base_options,
@@ -329,6 +335,7 @@ impl<W: LayoutElement> Workspace<W> {
             working_area,
             shadow: Shadow::new(shadow_config),
             background_buffer: SolidColorBuffer::new(view_size, options.layout.background_color),
+            spotlight: Spotlight::new(clock.clone()),
             clock,
             base_options,
             options,
@@ -365,10 +372,13 @@ impl<W: LayoutElement> Workspace<W> {
     pub fn advance_animations(&mut self) {
         self.scrolling.advance_animations();
         self.floating.advance_animations();
+        self.spotlight.advance_animations();
     }
 
     pub fn are_animations_ongoing(&self) -> bool {
-        self.scrolling.are_animations_ongoing() || self.floating.are_animations_ongoing()
+        self.scrolling.are_animations_ongoing()
+            || self.floating.are_animations_ongoing()
+            || self.spotlight.are_animations_ongoing()
     }
 
     pub fn are_transitions_ongoing(&self) -> bool {
@@ -390,6 +400,30 @@ impl<W: LayoutElement> Workspace<W> {
             self.scale.fractional_scale(),
             1.,
         );
+
+        let wanted = self.spotlight_wanted();
+        self.spotlight
+            .update(wanted, self.view_size, &self.options.animations);
+    }
+
+    /// What the visible floating windows ask for with `spotlight` rules.
+    ///
+    /// Tiled windows have nothing behind them to spotlight, so only floating ones count.
+    pub fn spotlight_wanted(&self) -> Option<niri_config::Spotlight> {
+        if !self.is_floating_visible() {
+            return None;
+        }
+        let rules: Vec<_> = self
+            .floating
+            .tiles()
+            .filter_map(|tile| tile.window().rules().spotlight)
+            .collect();
+        Spotlight::combine(rules.iter())
+    }
+
+    /// The current spotlight dim level, 0 when there's none.
+    pub fn spotlight_level(&self) -> f64 {
+        self.spotlight.level()
     }
 
     pub fn update_config(&mut self, base_options: Rc<Options>) {
@@ -1674,6 +1708,13 @@ impl<W: LayoutElement> Workspace<W> {
             .render(ctx, xray_pos, view_rect, floating_focus_ring, &mut |elem| {
                 push(elem.into())
             });
+
+        // Under the whole floating layer, above everything else on the workspace.
+        self.spotlight.render(
+            self.options.blur,
+            self.scale.fractional_scale(),
+            &mut |elem| push(elem.into()),
+        );
     }
 
     pub fn render_shadow<R: NiriRenderer>(

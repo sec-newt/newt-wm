@@ -240,6 +240,34 @@ impl<W: LayoutElement> Layout<W> {
         None
     }
 
+    /// Tells every window which scratchpad it's in, so `in-scratchpad` window rules follow
+    /// membership changes (moving in, floating out, closing) and not only the state at map time.
+    pub(super) fn sync_scratchpad_membership(&mut self) {
+        if self.scratchpads.is_empty() {
+            return;
+        }
+
+        let mut members: Vec<(W::Id, String)> = Vec::new();
+        for pad in &self.scratchpads {
+            for id in &pad.shown {
+                if self.is_floating_in_workspace(id) || self.is_interactively_moving(id) {
+                    members.push((id.clone(), pad.name.clone()));
+                }
+            }
+            for removed in &pad.hidden {
+                members.push((removed.tile.window().id().clone(), pad.name.clone()));
+            }
+        }
+
+        self.with_windows_mut(|win, _| {
+            let name = members
+                .iter()
+                .find(|(id, _)| id == win.id())
+                .map(|(_, name)| name.as_str());
+            win.set_scratchpad(name);
+        });
+    }
+
     /// Each scratchpad's name, whether any of its windows is shown, and whether any is hidden.
     pub fn scratchpad_states(&self) -> impl Iterator<Item = (&str, bool, bool)> {
         self.scratchpads.iter().map(|pad| {

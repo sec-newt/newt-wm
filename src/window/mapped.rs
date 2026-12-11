@@ -1,7 +1,7 @@
 use std::cell::{Cell, Ref, RefCell};
 use std::time::Duration;
 
-use niri_config::{Color, Config, CornerRadius, GradientInterpolation, WindowRule};
+use niri_config::{Color, Config, CornerRadius, GradientInterpolation, GradientVia, WindowRule};
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -96,6 +96,9 @@ pub struct Mapped {
 
     /// Whether this window is floating.
     is_floating: bool,
+
+    /// The scratchpad this window is in, kept in sync by the layout for window rules.
+    scratchpad: Option<String>,
 
     /// Whether this window is a target of a window cast.
     is_window_cast_target: bool,
@@ -289,6 +292,7 @@ impl Mapped {
             is_focused: false,
             is_active_in_column: true,
             is_floating: false,
+            scratchpad: None,
             is_window_cast_target: false,
             ignore_opacity_window_rule: false,
             block_out_buffer: RefCell::new(SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.])),
@@ -377,6 +381,10 @@ impl Mapped {
 
     pub fn is_floating(&self) -> bool {
         self.is_floating
+    }
+
+    pub fn scratchpad(&self) -> Option<&str> {
+        self.scratchpad.as_deref()
     }
 
     pub fn is_window_cast_target(&self) -> bool {
@@ -529,6 +537,7 @@ impl Mapped {
                         GradientInterpolation::default(),
                         Color::from_color32f(elem.color()),
                         Color::from_color32f(elem.color()),
+                        GradientVia::default(),
                         0.,
                         Rectangle::from_size(geo.size),
                         0.,
@@ -1001,6 +1010,13 @@ impl LayoutElement for Mapped {
         let changed = self.is_floating != floating;
         self.is_floating = floating;
         self.need_to_recompute_rules |= changed;
+    }
+
+    fn set_scratchpad(&mut self, name: Option<&str>) {
+        if self.scratchpad.as_deref() != name {
+            self.scratchpad = name.map(String::from);
+            self.need_to_recompute_rules = true;
+        }
     }
 
     fn set_bounds(&self, bounds: Size<i32, Logical>) {

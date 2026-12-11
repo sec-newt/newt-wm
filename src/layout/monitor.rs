@@ -1079,6 +1079,11 @@ impl<W: LayoutElement> Monitor<W> {
             .as_ref()
             .is_some_and(|s| s.is_animation_ongoing())
             || self.workspaces.iter().any(|ws| ws.are_animations_ongoing())
+            // Spinning gradients keep the output redrawing only while they can be seen.
+            || self
+                .active_workspace_ref()
+                .tiles()
+                .any(Tile::has_spinning_gradient)
     }
 
     pub fn are_transitions_ongoing(&self) -> bool {

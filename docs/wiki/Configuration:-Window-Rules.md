@@ -37,6 +37,7 @@ window-rule {
     match is-window-cast-target=true
     match is-urgent=true
     match at-startup=true
+    match in-scratchpad=true
 
     // Properties that apply once upon window opening.
     default-column-width { proportion 0.75; }
@@ -119,6 +120,11 @@ window-rule {
             noise 0.05
             saturation 3
         }
+    }
+
+    spotlight {
+        dim 0.45
+        blur false
     }
 
     min-width 100
@@ -336,6 +342,31 @@ This is useful for properties like `open-on-output` which you may want to apply 
 window-rule {
     match at-startup=true
     open-on-output "HDMI-A-1"
+}
+```
+
+#### `in-scratchpad`
+
+Matches windows by [scratchpad](./Configuration:-Scratchpads.md) membership.
+Can be `true` (in any scratchpad), `false` (in none), or a scratchpad name.
+
+The match follows the window: it starts applying when the window moves into a scratchpad and stops when the window leaves it (for example with `toggle-window-floating`), not only when the window opens.
+
+```kdl
+// Every shown scratchpad window gets a magenta ring.
+window-rule {
+    match in-scratchpad=true
+
+    focus-ring {
+        active-color "#ff2bd6"
+    }
+}
+
+// Only windows in the "terminal" scratchpad.
+window-rule {
+    match in-scratchpad="terminal"
+
+    opacity 0.95
 }
 ```
 
@@ -989,6 +1020,31 @@ window-rule {
 
     background-effect {
         xray false
+    }
+}
+```
+
+#### `spotlight`
+
+Dims the workspace behind this window while it floats, to pull your eye to it.
+
+- `dim`: how dark the workspace behind gets, from `0` to `1`. Defaults to `0.45`.
+- `blur`: set to `true` to also blur the workspace behind, with the [`blur {}`](./Window-Effects.md) settings. Defaults to `false`.
+- `off`: cancels a spotlight set by an earlier rule.
+
+Only floating windows draw a spotlight; a tiled window has nothing behind it.
+Each workspace draws one spotlight, under all of its floating windows, at the strongest `dim` among the floating windows that ask for one.
+It fades in with the window-open animation curve and out with the window-close curve, so it also fades out when the window closes or its scratchpad hides.
+
+```kdl
+// Password prompts and file pickers dim everything behind them.
+window-rule {
+    match app-id="^org.kde.polkit-kde-authentication-agent-1$"
+    match app-id="^xdg-desktop-portal-gtk$"
+
+    open-floating true
+    spotlight {
+        dim 0.45
     }
 }
 ```

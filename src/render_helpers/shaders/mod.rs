@@ -18,6 +18,10 @@ pub struct Shaders {
     pub resize: Option<ShaderProgram>,
     pub gradient_fade: Option<GlesTexProgram>,
     pub screen_filter: Option<GlesTexProgram>,
+    /// The CRT screen effect; also does the screen filter's invert and dim.
+    pub crt: Option<GlesTexProgram>,
+    /// The CRT compiled with the user's `custom-shader`, used instead of `crt` when set.
+    pub custom_crt: RefCell<Option<GlesTexProgram>>,
     pub blur: Option<BlurProgram>,
     pub custom_resize: RefCell<Option<ShaderProgram>>,
     pub custom_close: RefCell<Option<ShaderProgram>>,
@@ -31,6 +35,53 @@ pub enum ProgramType {
     Resize,
     Close,
     Open,
+}
+
+/// Uniforms of the CRT shader, besides the texture ones Smithay provides.
+pub const CRT_UNIFORMS: &[(&str, UniformType)] = &[
+    ("invert", UniformType::_1f),
+    ("brightness", UniformType::_1f),
+    ("screen_px", UniformType::_2f),
+    ("curve", UniformType::_1f),
+    ("scanlines", UniformType::_1f),
+    ("scan_px", UniformType::_1f),
+    ("mask", UniformType::_1f),
+    ("chroma", UniformType::_1f),
+    ("glow", UniformType::_1f),
+    ("glow_px", UniformType::_1f),
+    ("vignette", UniformType::_1f),
+    ("crt_tint", UniformType::_3f),
+];
+
+/// Compiles a CRT shader: the built-in `crt.frag` or one with a custom look.
+pub fn compile_crt_program(
+    renderer: &mut GlesRenderer,
+    src: &str,
+) -> Result<GlesTexProgram, GlesError> {
+    let uniforms: Vec<_> = CRT_UNIFORMS
+        .iter()
+        .map(|(name, ty)| UniformName::new(*name, *ty))
+        .collect();
+    renderer.compile_custom_texture_shader(src, &uniforms)
+}
+
+const CRT_BODY_START: &str = "//_CRT_BODY_START_";
+const CRT_BODY_END: &str = "//_CRT_BODY_END_";
+
+/// The CRT shader source with `newt_crt` (the look) replaced by a user's.
+///
+/// The prelude (uniforms, `newt_sample`, curvature) and the epilogue (invert, dim, alpha) stay,
+/// so a custom look can't break the screen filter's accessibility aids.
+pub fn crt_source_with_body(body: &str) -> String {
+    let src = include_str!("crt.frag");
+    let start = src.find(CRT_BODY_START).unwrap();
+    let end = src.find(CRT_BODY_END).unwrap() + CRT_BODY_END.len();
+    // The #line keeps compiler error line numbers matching the user's file.
+    format!(
+        "{}{CRT_BODY_START}\n#line 1\n{body}\n{}",
+        &src[..start],
+        &src[end..]
+    )
 }
 
 impl Shaders {
@@ -48,6 +99,10 @@ impl Shaders {
                 UniformName::new("hue_interpolation", UniformType::_1f),
                 UniformName::new("color_from", UniformType::_4f),
                 UniformName::new("color_to", UniformType::_4f),
+                UniformName::new("color_via0", UniformType::_4f),
+                UniformName::new("color_via1", UniformType::_4f),
+                UniformName::new("color_via2", UniformType::_4f),
+                UniformName::new("via_count", UniformType::_1f),
                 UniformName::new("grad_offset", UniformType::_2f),
                 UniformName::new("grad_width", UniformType::_1f),
                 UniformName::new("grad_vec", UniformType::_2f),
@@ -156,6 +211,12 @@ impl Shaders {
             })
             .ok();
 
+        let crt = compile_crt_program(renderer, include_str!("crt.frag"))
+            .map_err(|err| {
+                warn!("error compiling CRT shader: {err:?}");
+            })
+            .ok();
+
         let blur = BlurProgram::compile(renderer)
             .map_err(|err| {
                 warn!("error compiling blur shaders: {err:?}");
@@ -170,6 +231,8 @@ impl Shaders {
             resize,
             gradient_fade,
             screen_filter,
+            crt,
+            custom_crt: RefCell::new(None),
             blur,
             custom_resize: RefCell::new(None),
             custom_close: RefCell::new(None),
@@ -325,7 +388,7 @@ pub fn set_custom_close_program(renderer: &mut GlesRenderer, src: Option<&str>) 
     }
 }
 
-fn compile_open_program(
+pub fn compile_open_program(
     renderer: &mut GlesRenderer,
     src: &str,
 ) -> Result<ShaderProgram, GlesError> {
@@ -366,6 +429,29 @@ pub fn set_custom_open_program(renderer: &mut GlesRenderer, src: Option<&str>) {
             warn!("error destroying previous custom open shader: {err:?}");
         }
     }
+}
+
+/// Compiles the CRT with a custom look, or clears it with `None`.
+///
+/// On a compile error the built-in look stays in use and the error is returned.
+pub fn set_custom_crt_program(
+    renderer: &mut GlesRenderer,
+    body: Option<&str>,
+) -> Result<(), String> {
+    let (program, res) = match body {
+        Some(body) => match compile_crt_program(renderer, &crt_source_with_body(body)) {
+            Ok(program) => (Some(program), Ok(())),
+            Err(err) => {
+                warn!("error compiling custom CRT shader: {err:?}");
+                (None, Err(err.to_string()))
+            }
+        },
+        None => (None, Ok(())),
+    };
+
+    // Texture programs free themselves when the last clone drops.
+    Shaders::get(renderer).custom_crt.replace(program);
+    res
 }
 
 pub fn mat3_uniform(name: &str, mat: Mat3) -> Uniform<'_> {

@@ -131,6 +131,9 @@ pub struct ResolvedWindowRules {
 
     /// Rules for this window's popups.
     pub popups: ResolvedPopupsRules,
+
+    /// Dim (and blur) the workspace behind this window while it floats.
+    pub spotlight: Option<niri_config::Spotlight>,
 }
 
 impl<'a> WindowRef<'a> {
@@ -174,6 +177,14 @@ impl<'a> WindowRef<'a> {
             // window rule, rather than relying on a different is-floating rule.
             WindowRef::Unmapped(_) => false,
             WindowRef::Mapped(mapped) => mapped.is_floating(),
+        }
+    }
+
+    /// The scratchpad this window belongs to, shown or hidden.
+    pub fn scratchpad(self) -> Option<&'a str> {
+        match self {
+            WindowRef::Unmapped(_) => None,
+            WindowRef::Mapped(mapped) => mapped.scratchpad(),
         }
     }
 
@@ -322,6 +333,10 @@ impl ResolvedWindowRules {
                     .merge_with(&rule.background_effect);
 
                 resolved.popups.merge_with(&rule.popups);
+
+                if let Some(spotlight) = &rule.spotlight {
+                    resolved.spotlight.merge_with(spotlight);
+                }
             }
 
             resolved.open_on_output = open_on_output.map(|x| x.to_owned());
@@ -449,6 +464,12 @@ fn window_matches(window: WindowRef, role: &XdgToplevelSurfaceRoleAttributes, m:
 
     if let Some(is_floating) = m.is_floating {
         if window.is_floating() != is_floating {
+            return false;
+        }
+    }
+
+    if let Some(in_scratchpad) = &m.in_scratchpad {
+        if !in_scratchpad.matches(window.scratchpad()) {
             return false;
         }
     }

@@ -62,6 +62,8 @@ pub struct OffscreenRenderElement {
     kind: Kind,
     /// Custom texture shader to draw with, and its uniforms.
     program: Option<(GlesTexProgram, Vec<Uniform<'static>>)>,
+    /// Report any damage as damage to the whole element.
+    spread_damage: bool,
 }
 
 #[derive(Debug)]
@@ -195,6 +197,7 @@ impl OffscreenBuffer {
             alpha: 1.,
             kind: Kind::Unspecified,
             program: None,
+            spread_damage: false,
         };
 
         let data = OffscreenData {
@@ -250,6 +253,15 @@ impl OffscreenRenderElement {
         self
     }
 
+    /// Reports any damage as damage to the whole element.
+    ///
+    /// For shaders where a pixel depends on its neighbours or on its place on the screen, such
+    /// as the CRT screen effect, so that a small change redraws everything it affects.
+    pub fn with_spread_damage(mut self) -> Self {
+        self.spread_damage = true;
+        self
+    }
+
     pub fn with_offset(mut self, offset: Point<f64, Logical>) -> Self {
         self.offset = offset;
         self
@@ -298,7 +310,15 @@ impl Element for OffscreenRenderElement {
         let texture_size = self.texture.size().to_f64();
         let src = self.src();
 
-        self.damage_since(commit)
+        let damage = self.damage_since(commit);
+        if self.spread_damage {
+            if damage.is_empty() {
+                return DamageSet::default();
+            }
+            return DamageSet::from_slice(&[Rectangle::from_size(self.geometry(scale).size)]);
+        }
+
+        damage
             .into_iter()
             .filter_map(|region| {
                 let mut region = region.to_f64().intersection(src)?;

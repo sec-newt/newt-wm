@@ -171,6 +171,7 @@ impl Winit {
         drop(config);
 
         niri.update_shaders();
+        niri.load_custom_crt(renderer);
 
         self.create_dmabuf_global(niri);
 

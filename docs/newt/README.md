@@ -55,6 +55,43 @@ Date: 2026-12-06. Headless nested session, software rendering.
 - `screenshot-screen` while inverted: pass (saved image is not inverted).
 - `toggle-invert` off while at 3x: pass (whole screen redrawn uninverted).
 
+### Black ICE (Plan 4)
+
+Date: 2026-12-09. `cargo build --release` succeeds.
+`cargo test --workspace --exclude niri-visual-tests`: all pass, 0 failed.
+
+| Crate | Passed | Failed |
+|---|---|---|
+| niri (lib) | 330 | 0 |
+| niri-config (lib) | 47 | 0 |
+| niri-config (wiki-parses) | 3 | 0 |
+| niri-ipc | 3 | 0 |
+| doc tests | 1 | 0 |
+
+Software-GL tests (in the test suite) render real frames and check: the CRT shader compiles,
+scanlines repeat every `scanline-spacing` px, curved mode blacks the corners, CRT at 3x zoom
+renders identically to 1x on a flat background, captures never include the CRT, a custom CRT
+shader is used and a broken one falls back, `via` stops land in place, and a spotlight halves
+the brightness behind it.
+
+Headless nested session (sway headless + nested niri + grim, software rendering, the
+`black-ice.kdl` example):
+
+- 5-stop spectrum focus ring: pass.
+- `set-crt-mode flat`: pass (scanlines, mask, edge colour split; text readable).
+- `set-crt-mode curved`: pass (barrel bend, black bezel).
+- CRT + `set-zoom 3`: pass (scanlines stay at screen spacing, not magnified).
+- `screenshot-screen` with CRT on and zoomed: pass (saved image has neither).
+- Scratchpad shown: pass (workspace behind dimmed and blurred, magenta ring); hidden: gone.
+- Spin: covered by tests (redraws only while visible, still with animations off); smoothness
+  needs real hardware.
+
+Pending hand checks for Black ICE (real hardware):
+
+- [ ] CRT readable enough to keep on for a while; the curved pointer offset at the corners is acceptable.
+- [ ] Spin smoothness on both monitors (60 Hz, VRR), and GPU use at idle with spin on.
+- [ ] The polkit prompt and GTK file picker get the spotlight.
+
 ### Hand-check results
 
 Hardware class: ____  Result: ____ (filled in after the hand checks below are run)

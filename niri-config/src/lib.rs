@@ -31,6 +31,7 @@ pub mod macros;
 pub mod animations;
 pub mod appearance;
 pub mod binds;
+pub mod crt;
 pub mod debug;
 pub mod error;
 pub mod gestures;
@@ -52,6 +53,7 @@ pub mod zoom;
 pub use crate::animations::{Animation, Animations};
 pub use crate::appearance::*;
 pub use crate::binds::*;
+pub use crate::crt::{Crt, CrtMode};
 pub use crate::debug::Debug;
 pub use crate::error::{ConfigIncludeError, ConfigParseResult};
 pub use crate::gestures::Gestures;
@@ -69,7 +71,8 @@ pub use crate::speech::{Speech, SpeechBackend};
 pub use crate::utils::FloatOrInt;
 use crate::utils::{Flag, MergeWith as _};
 pub use crate::window_rule::{
-    FloatingPosition, PopupsRule, RelativeTo, ResolvedPopupsRules, WindowRule,
+    FloatingPosition, InScratchpad, PopupsRule, RelativeTo, ResolvedPopupsRules, Spotlight,
+    SpotlightRule, WindowRule,
 };
 pub use crate::workspace::{Workspace, WorkspaceLayoutPart};
 pub use crate::zoom::Zoom;
@@ -796,7 +799,8 @@ mod tests {
             cfg.screen_filter,
             ScreenFilter {
                 invert: false,
-                dim_brightness: 0.35
+                dim_brightness: 0.35,
+                crt: Crt::default(),
             }
         );
         assert!(Config::parse_mem("screen-filter { dim-brightness 1.5; }").is_err());
@@ -808,6 +812,79 @@ mod tests {
         ] {
             Config::parse_mem(&format!("binds {{\n Mod+I {{ {action}; }}\n}}"))
                 .unwrap_or_else(|e| panic!("{action}: {e:?}"));
+        }
+    }
+
+    #[test]
+    fn parse_crt() {
+        // Defaults: off, with the tuned Black ICE values.
+        let crt = Config::parse_mem("").unwrap().screen_filter.crt;
+        assert_eq!(crt, Crt::default());
+        assert_eq!(crt.mode, CrtMode::Off);
+        assert_eq!(crt.scanlines, 0.16);
+
+        let cfg = Config::parse_mem(
+            r##"screen-filter {
+                crt {
+                    mode "curved"
+                    curve 0.05
+                    scanlines 0.2
+                    scanline-spacing 4
+                    mask 0.1
+                    chroma 2
+                    glow 0.3
+                    glow-radius 5
+                    vignette 0.4
+                    tint "#ffeedd"
+                    custom-shader "~/.config/niri/crt.glsl"
+                }
+            }"##,
+        )
+        .unwrap();
+        let crt = cfg.screen_filter.crt;
+        assert_eq!(crt.mode, CrtMode::Curved);
+        assert_eq!(crt.curve, 0.05);
+        assert_eq!(crt.scanlines, 0.2);
+        assert_eq!(crt.scanline_spacing, 4.);
+        assert_eq!(crt.mask, 0.1);
+        assert_eq!(crt.chroma, 2.);
+        assert_eq!(crt.glow, 0.3);
+        assert_eq!(crt.glow_radius, 5.);
+        assert_eq!(crt.vignette, 0.4);
+        assert_eq!(crt.tint, "#ffeedd".parse().unwrap());
+        assert_eq!(
+            crt.custom_shader.as_deref(),
+            Some("~/.config/niri/crt.glsl")
+        );
+
+        // A partial block keeps the other defaults.
+        let crt = Config::parse_mem("screen-filter {\n crt { mode \"flat\"; }\n}")
+            .unwrap()
+            .screen_filter
+            .crt;
+        assert_eq!(crt.mode, CrtMode::Flat);
+        assert_eq!(crt.chroma, Crt::default().chroma);
+
+        for bad in [
+            "screen-filter {\n crt { mode \"bent\"; }\n}",
+            "screen-filter {\n crt { scanlines 1.5; }\n}",
+            "screen-filter {\n crt { scanline-spacing 0; }\n}",
+            "screen-filter {\n crt { chroma 40; }\n}",
+        ] {
+            assert!(Config::parse_mem(bad).is_err(), "{bad} should not parse");
+        }
+
+        for (bind, action) in [
+            ("toggle-crt", Action::ToggleCrt),
+            ("crt-off", Action::CrtOff),
+            (
+                "set-crt-mode \"curved\"",
+                Action::SetCrtMode(CrtMode::Curved),
+            ),
+        ] {
+            let cfg = Config::parse_mem(&format!("binds {{\n Mod+T {{ {bind}; }}\n}}"))
+                .unwrap_or_else(|e| panic!("{bind}: {e:?}"));
+            assert_eq!(cfg.binds.0[0].action, action);
         }
     }
 
@@ -1632,6 +1709,10 @@ mod tests {
                                 color_space: Srgb,
                                 hue_interpolation: Shorter,
                             },
+                            via: [],
+                            spin: FloatOrInt(
+                                0.0,
+                            ),
                         },
                     ),
                     inactive_gradient: None,
@@ -1732,6 +1813,10 @@ mod tests {
                                 color_space: Srgb,
                                 hue_interpolation: Shorter,
                             },
+                            via: [],
+                            spin: FloatOrInt(
+                                0.0,
+                            ),
                         },
                     ),
                 },
@@ -2056,6 +2141,24 @@ mod tests {
             screen_filter: ScreenFilter {
                 invert: false,
                 dim_brightness: 0.35,
+                crt: Crt {
+                    mode: Off,
+                    curve: 0.035,
+                    scanlines: 0.16,
+                    scanline_spacing: 3.0,
+                    mask: 0.07,
+                    chroma: 1.6,
+                    glow: 0.22,
+                    glow_radius: 3.0,
+                    vignette: 0.3,
+                    tint: Color {
+                        r: 0.96862745,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 1.0,
+                    },
+                    custom_shader: None,
+                },
             },
             speech: Speech {
                 off: false,
@@ -2137,6 +2240,7 @@ mod tests {
                             is_window_cast_target: None,
                             is_urgent: None,
                             at_startup: None,
+                            in_scratchpad: None,
                         },
                     ],
                     excludes: [
@@ -2156,6 +2260,7 @@ mod tests {
                             is_window_cast_target: None,
                             is_urgent: None,
                             at_startup: None,
+                            in_scratchpad: None,
                         },
                         Match {
                             app_id: None,
@@ -2171,6 +2276,7 @@ mod tests {
                             is_window_cast_target: None,
                             is_urgent: None,
                             at_startup: None,
+                            in_scratchpad: None,
                         },
                     ],
                     default_column_width: None,
@@ -2300,6 +2406,7 @@ mod tests {
                             saturation: None,
                         },
                     },
+                    spotlight: None,
                 },
             ],
             layer_rules: [
