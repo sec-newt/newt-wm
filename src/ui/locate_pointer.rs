@@ -1,6 +1,6 @@
 //! A shrinking ring drawn around the cursor so it is easy to find on a big or busy screen.
 
-use niri_config::{CornerRadius, GradientInterpolation, LocatePointer as Config};
+use niri_config::{CornerRadius, GradientInterpolation, GradientVia, LocatePointer as Config};
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use crate::animation::{Animation, Clock, Curve};
@@ -71,6 +71,7 @@ impl LocatePointer {
             GradientInterpolation::default(),
             color,
             color,
+            GradientVia::default(),
             0.,
             area,
             WIDTH as f32,
