@@ -1,9 +1,13 @@
-//! newt-caret: keeps the text caret in view while newt-wm is zoomed in.
+//! newt-caret: tells newt-wm where the focused control and the text caret are.
 //!
-//! Apps report caret moves on the accessibility bus (AT-SPI), the same way they do for Orca.
-//! For each move in the focused window, newt-caret asks the app where the caret is and sends
-//! newt-wm a `zoom-follow-rect` action. newt-wm pans only when zoomed in and only as far as
-//! needed, so this costs nothing when zoom is off.
+//! Apps report focus changes and caret moves on the accessibility bus (AT-SPI), the same way
+//! they do for Orca. For the focused window, newt-caret asks the app where things are and sends
+//! newt-wm:
+//! - `focus-highlight` with the focused control's box (a button, field, menu item), which newt-wm
+//!   outlines and, when zoomed in, pans to;
+//! - `zoom-follow-rect` with the caret, so typing stays in view while zoomed in.
+//!
+//! newt-wm pans only when zoomed in and only as far as needed.
 
 use std::collections::HashMap;
 
@@ -13,7 +17,7 @@ use atspi::events::{Event, ObjectEvents};
 use atspi::proxy::accessible::AccessibleProxy;
 use atspi::proxy::component::ComponentProxy;
 use atspi::proxy::text::TextProxy;
-use atspi::{AccessibilityConnection, CoordType, ObjectRef, State};
+use atspi::{AccessibilityConnection, CoordType, ObjectRef, Role, State};
 use futures_lite::StreamExt as _;
 use niri_ipc::socket::Socket;
 use niri_ipc::{Action, Request, Response};
@@ -29,9 +33,9 @@ fn main() -> anyhow::Result<()> {
         .nth(1)
         .is_some_and(|a| a == "-h" || a == "--help")
     {
-        println!("newt-caret: keeps the text caret in view while newt-wm is zoomed in.");
+        println!("newt-caret: highlights the focused control and keeps the caret in view.");
         println!("Run it at startup, e.g. `spawn-at-startup \"newt-caret\"`. No options.");
-        println!("Set NEWT_CARET_DEBUG=1 to print each caret position it sends.");
+        println!("Set NEWT_CARET_DEBUG=1 to print each position it sends.");
         return Ok(());
     }
     futures_lite::future::block_on(run())
@@ -93,7 +97,12 @@ async fn follow(
     offset: Option<i32>,
 ) -> anyhow::Result<()> {
     let conn = a11y.connection();
-    let Some((id, focused_pid)) = focused_window()? else {
+    let Some(FocusedWindow {
+        id,
+        pid: focused_pid,
+        size: window_size,
+    }) = focused_window()?
+    else {
         return Ok(());
     };
     let name = item.name.to_string();
@@ -122,19 +131,51 @@ async fn follow(
         return Ok(());
     }
 
+    let component = ComponentProxy::builder(conn)
+        .destination(item.name.clone())?
+        .path(item.path.clone())?
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    let widget = component.get_extents(CoordType::Window).await.ok();
+
     let text = TextProxy::builder(conn)
         .destination(item.name.clone())?
         .path(item.path.clone())?
         .cache_properties(CacheProperties::No)
         .build()
         .await?;
-    let offset = match offset {
-        Some(offset) => offset,
-        None => match text.caret_offset().await {
-            Ok(offset) if offset >= 0 => offset,
-            // Focused, but not a text field.
-            _ => return Ok(()),
-        },
+    // Focus moved here: outline the control. A text field's caret is followed below instead.
+    let caret_offset = match offset {
+        Some(offset) => Some(offset),
+        None => text.caret_offset().await.ok().filter(|&offset| offset >= 0),
+    };
+    if offset.is_none() {
+        if in_popup_menu(conn, &accessible).await {
+            // Menu items are laid out in their own popup surface, so their window coordinates
+            // don't place them on the window; drop the old outline rather than leave it over
+            // the menu.
+            debug(format_args!("window {id}: focus is in a popup menu"));
+            send(Action::FocusHighlightClear {})?;
+        } else if let Some((x, y, width, height)) =
+            widget.filter(|w| worth_highlighting(*w, window_size))
+        {
+            debug(format_args!(
+                "window {id}: focused control at {x},{y} size {width}x{height}"
+            ));
+            send(Action::FocusHighlight {
+                id: Some(id),
+                x,
+                y,
+                width,
+                height,
+                no_follow: caret_offset.is_some(),
+            })?;
+        }
+    }
+    let Some(offset) = caret_offset else {
+        // Focused, but not a text field.
+        return Ok(());
     };
     let at = text
         .get_character_extents(offset, CoordType::Window)
@@ -151,13 +192,6 @@ async fn follow(
         return Ok(());
     };
     // Character extents ignore scrolling inside the widget, so keep them within its visible box.
-    let component = ComponentProxy::builder(conn)
-        .destination(item.name.clone())?
-        .path(item.path.clone())?
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await?;
-    let widget = component.get_extents(CoordType::Window).await.ok();
     let (x, y, width, height) = clamp_into(caret, widget);
 
     let action = Action::ZoomFollowRect {
@@ -167,22 +201,78 @@ async fn follow(
         width,
         height,
     };
+    debug(format_args!(
+        "window {id}: caret at {x},{y} size {width}x{height}"
+    ));
+    send(action)
+}
+
+/// Whether `item` sits in a popup menu (a drop-down or context menu, or a combo box list), as
+/// opposed to the window itself, like a menu bar title.
+async fn in_popup_menu(conn: &zbus::Connection, item: &AccessibleProxy<'_>) -> bool {
+    let Ok(parent) = item.parent().await else {
+        return false;
+    };
+    let parent = AccessibleProxy::builder(conn)
+        .destination(parent.name.clone())
+        .and_then(|b| b.path(parent.path.clone()))
+        .map(|b| b.cache_properties(CacheProperties::No));
+    let Ok(parent) = parent else {
+        return false;
+    };
+    let Ok(parent) = parent.build().await else {
+        return false;
+    };
+    // Menu titles in a menu bar have the role `Menu` too, but their parent is the `MenuBar`.
+    parent.get_role().await.is_ok_and(|role| role == Role::Menu)
+}
+
+fn debug(message: std::fmt::Arguments) {
     if std::env::var_os("NEWT_CARET_DEBUG").is_some() {
-        eprintln!("newt-caret: window {id}: caret at {x},{y} size {width}x{height}");
+        eprintln!("newt-caret: {message}");
     }
+}
+
+fn send(action: Action) -> anyhow::Result<()> {
     let mut socket = Socket::connect().context("can't reach newt-wm (is NIRI_SOCKET set?)")?;
     socket.send(Request::Action(action))?.ok();
     Ok(())
 }
 
-/// The focused window's id and pid, if any.
-fn focused_window() -> anyhow::Result<Option<(u64, Option<i32>)>> {
+struct FocusedWindow {
+    id: u64,
+    pid: Option<i32>,
+    /// The window's own size, as newt-wm lays it out.
+    size: (i32, i32),
+}
+
+/// The focused window, if any.
+fn focused_window() -> anyhow::Result<Option<FocusedWindow>> {
     let mut socket = Socket::connect().context("can't reach newt-wm (is NIRI_SOCKET set?)")?;
     match socket.send(Request::FocusedWindow)? {
-        Ok(Response::FocusedWindow(window)) => Ok(window.map(|w| (w.id, w.pid))),
+        Ok(Response::FocusedWindow(window)) => Ok(window.map(|w| FocusedWindow {
+            id: w.id,
+            pid: w.pid,
+            size: w.layout.window_size,
+        })),
         Ok(other) => anyhow::bail!("unexpected reply from newt-wm: {other:?}"),
         Err(err) => anyhow::bail!("newt-wm refused: {err}"),
     }
+}
+
+/// Whether a focused control's box is worth outlining: not empty, and not (nearly) the whole
+/// window, which is what some apps report when the window itself or its main view has focus.
+fn worth_highlighting(widget: Rect, window: (i32, i32)) -> bool {
+    let (_, _, w, h) = widget;
+    if w <= 0 || h <= 0 {
+        return false;
+    }
+    let (ww, wh) = window;
+    if ww <= 0 || wh <= 0 {
+        return true;
+    }
+    // 90% of the window in both directions.
+    !(w * 10 >= ww * 9 && h * 10 >= wh * 9)
 }
 
 /// Whether a caret event from the app with `app_pid` belongs to the focused window.
@@ -265,6 +355,19 @@ mod tests {
             clamp_into((50, 2156, 1, 19), Some((0, 0, 0, 0))),
             (50, 2156, 1, 19)
         );
+    }
+
+    #[test]
+    fn whole_window_and_empty_boxes_are_not_outlined() {
+        let window = (800, 600);
+        assert!(worth_highlighting((20, 30, 120, 32), window));
+        // A big text view is still a control.
+        assert!(worth_highlighting((0, 40, 800, 500), window));
+        assert!(!worth_highlighting((0, 0, 800, 600), window));
+        assert!(!worth_highlighting((-5, -5, 790, 560), window));
+        assert!(!worth_highlighting((20, 30, 0, 32), window));
+        // Unknown window size: outline it.
+        assert!(worth_highlighting((0, 0, 800, 600), (0, 0)));
     }
 
     #[test]

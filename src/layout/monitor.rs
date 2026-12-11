@@ -1378,6 +1378,28 @@ impl<W: LayoutElement> Monitor<W> {
         self.active_workspace_ref().active_window_rectangle()
     }
 
+    /// Where window `id` is drawn on this output right now: its own geometry (without borders)
+    /// relative to the output, following animations, and the overview zoom it is drawn at.
+    ///
+    /// `None` while the overview is open or when the window isn't visible here.
+    pub fn window_render_rectangle(&self, id: &W::Id) -> Option<(Rectangle<f64, Logical>, f64)> {
+        if self.overview_open {
+            return None;
+        }
+        let zoom = self.overview_zoom();
+        self.workspaces_with_render_geo()
+            .find_map(|(ws, geo)| {
+                let (tile, pos, visible) = ws
+                    .tiles_with_render_positions()
+                    .find(|(tile, _, _)| tile.window().id() == id)?;
+                visible.then(|| (geo, tile, pos))
+            })
+            .map(|(geo, tile, pos)| {
+                let loc = geo.loc + (pos + tile.window_loc()).upscale(zoom);
+                (Rectangle::new(loc, tile.window_size().upscale(zoom)), zoom)
+            })
+    }
+
     fn workspace_size(&self, zoom: f64) -> Size<f64, Logical> {
         let ws_size = self.view_size.upscale(zoom);
         let scale = self.scale.fractional_scale();

@@ -173,6 +173,7 @@ use crate::screen_filter::{
 use crate::screencasting::Screencasting;
 use crate::ui::config_error_notification::ConfigErrorNotification;
 use crate::ui::exit_confirm_dialog::{ExitConfirmDialog, ExitConfirmDialogRenderElement};
+use crate::ui::focus_highlight::{self, FocusHighlight};
 use crate::ui::hotkey_overlay::HotkeyOverlay;
 use crate::ui::locate_pointer::LocatePointer;
 use crate::ui::mru::{MruCloseRequest, WindowMruUi, WindowMruUiRenderElement};
@@ -417,6 +418,8 @@ pub struct Niri {
     pub notice_timer: Option<(RegistrationToken, Duration)>,
     pub exit_confirm_dialog: ExitConfirmDialog,
     pub locate_pointer: LocatePointer,
+    /// Outline around the focused control, as reported by `newt-caret`.
+    pub focus_highlight: FocusHighlight,
 
     pub window_mru_ui: WindowMruUi,
     pub pending_mru_commit: Option<PendingMruCommit>,
@@ -1307,6 +1310,11 @@ impl State {
                 self.niri.keyboard_focus,
                 focus
             );
+
+            // The highlighted control belonged to the old focus; the app reports the new one.
+            if self.niri.focus_highlight.set_target(None) {
+                self.niri.queue_redraw_all();
+            }
 
             // Tell the windows their new focus state for window rule purposes.
             if let KeyboardFocus::Layout {
@@ -2728,6 +2736,7 @@ impl Niri {
             notice_timer: None,
             exit_confirm_dialog,
             locate_pointer: LocatePointer::new(),
+            focus_highlight: FocusHighlight::new(),
 
             window_mru_ui,
             pending_mru_commit: None,
@@ -3867,6 +3876,51 @@ impl Niri {
 
     /// Draws the Newt Notice badges under the pointer, if the pointer is on this output and
     /// the focused window isn't fullscreen.
+    fn render_focus_highlight<R: NiriRenderer>(
+        &self,
+        renderer: &mut R,
+        output: &Output,
+        push: &mut dyn FnMut(focus_highlight::FocusHighlightElement),
+    ) {
+        let config = self.config.borrow().focus_highlight;
+        if config.off || self.focus_highlight.disabled {
+            return;
+        }
+        let Some(target) = self.focus_highlight.target() else {
+            return;
+        };
+        let Some((mapped, focus_output)) = self.layout.focus_with_output() else {
+            return;
+        };
+        if focus_output != output || mapped.id().get() != target.window_id {
+            return;
+        }
+        if config.only_when_zoomed
+            && self
+                .output_state
+                .get(output)
+                .is_none_or(|state| state.zoom.current() <= 1.)
+        {
+            return;
+        }
+        let Some((window, zoom)) = self
+            .layout
+            .monitor_for_output(output)
+            .and_then(|mon| mon.window_render_rectangle(&mapped.window))
+        else {
+            return;
+        };
+        let geometry_loc = mapped.window.geometry().loc.to_f64();
+        let control = focus_highlight::control_on_output(target.rect, window, geometry_loc, zoom);
+        let scale = output.current_scale().fractional_scale();
+        if let Some(elem) = self
+            .focus_highlight
+            .render(renderer, control, scale, &config)
+        {
+            push(elem);
+        }
+    }
+
     fn render_notice_strip<R: NiriRenderer>(
         &self,
         renderer: &mut R,
@@ -4641,6 +4695,14 @@ impl Niri {
             {
                 push(elem.into());
             }
+        }
+
+        // Under those, the focus highlight, over the windows, on the live display only.
+        if ctx.target == RenderTarget::Output && ctx.display_aids {
+            self.render_focus_highlight(ctx.renderer, output, &mut |elem| match elem {
+                focus_highlight::FocusHighlightElement::Border(e) => push(e.into()),
+                focus_highlight::FocusHighlightElement::Solid(e) => push(e.into()),
+            });
         }
 
         // Next, the screen transition texture.

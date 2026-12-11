@@ -57,6 +57,12 @@ locate-pointer {
 //     Mod+Alt+I { toggle-invert; }
 // }
 
+// Outline around the focused button or field, from newt-caret (A11Y mode, then H, turns it off).
+focus-highlight {
+    color "#00f0ff"
+    width 4
+}
+
 // ---------------------------------------------------------------------------------------------
 // CRT screen effect. Off at start; A11Y mode T cycles flat, curved, off (as in Hyprland).
 // Screenshots and screencasts never include it. The values are the defaults, written out to tune.
@@ -196,8 +202,8 @@ window-rule {
 }
 spawn-at-startup "alacritty" "--class" "scratch-term"
 
-// Keeps the text caret in view while zoomed in. Build it with `cargo build --release -p newt-caret`
-// and put target/release/newt-caret on your PATH.
+// Keeps the text caret in view while zoomed in and outlines the focused control. Build it with
+// `cargo build --release -p newt-caret` and put target/release/newt-caret on your PATH.
 spawn-at-startup "newt-caret"
 
 // A background app that starts minimized, without taking focus. Uncomment and change the app id.
@@ -310,6 +316,8 @@ mode "a11y" {
         M { spawn-sh "~/Scripts/Accessibility/sr-read-mouse.sh"; }
         F { spawn-sh "~/.config/hypr/scripts/toggle-focus-follows-mouse.sh"; }
         A { spawn "newt-speak" "toggle-focus"; }
+        // Turn the outline around the focused control off or back on.
+        H { toggle-focus-highlight; }
     }
 }
 

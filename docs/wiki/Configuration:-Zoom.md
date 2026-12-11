@@ -81,6 +81,8 @@ Terminals without accessibility support, such as foot and Alacritty, don't repor
 `newt-caret` needs `at-spi2-core`, which most desktops already have.
 Set `NEWT_CARET_DEBUG=1` to print each caret position it sends.
 
+`newt-caret` also outlines the focused button, field or list row and pans the zoom to it as focus moves; see [Focus Highlight](./Configuration:-Focus-Highlight.md).
+
 Other tools can pan the zoom the same way with the `zoom-follow-rect` action. The rectangle is relative to the focused window's surface:
 
 ```sh

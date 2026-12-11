@@ -1,0 +1,86 @@
+### Overview
+
+The focus highlight draws a bold outline around whatever has keyboard focus inside the focused window: a button, a checkbox, a text field, a list row.
+It's like ZoomText's focus enhancement. When you move with Tab or the arrow keys, you can find the focused control at a glance, even when the app's own focus outline is faint or the screen is magnified.
+
+The outline is drawn over the window wherever it is, and follows the window when it scrolls or moves.
+It's drawn inside the zoom, so it's magnified with the screen and stays sharp.
+It only appears on your screen, never in screenshots or screencasts.
+When you're zoomed in, the view also pans so the focused control stays in sight.
+
+The window's own focus ring and border show which *window* is focused; the focus highlight shows which *control* inside it is.
+
+### Setting it up
+
+`newt-caret` reports where the focused control is.
+It's the same helper that keeps the text caret in view while zoomed in (see [Zoom](./Configuration:-Zoom.md)).
+Build it and start it with your session:
+
+```sh
+cargo build --release -p newt-caret
+cp target/release/newt-caret ~/.local/bin/
+```
+
+```kdl
+spawn-at-startup "newt-caret"
+```
+
+With `newt-caret` running, the highlight works without any settings.
+To change how it looks:
+
+```kdl
+focus-highlight {
+    // Turn it off entirely.
+    // off
+
+    // "outline" (default): a frame around the control.
+    // "underline": a bar under it.
+    // "block": a see-through block over it.
+    shape "outline"
+
+    color "#ffb340"
+
+    // Line thickness of the outline and underline, in logical pixels (1 to 32).
+    width 4
+
+    // Gap between the control and the highlight, in logical pixels (0 to 64).
+    padding 3
+
+    // Only show it while the screen is zoomed in.
+    // only-when-zoomed
+
+    // Hide it as soon as the mouse moves; it comes back the next time focus moves.
+    // keyboard-only
+
+    // When zoomed in, pan the view to the focused control (on by default).
+    // zoom-follow false
+}
+```
+
+### Actions
+
+`toggle-focus-highlight` turns the highlight off and back on until newt-wm restarts, without editing the config:
+
+```kdl
+binds {
+    Mod+Alt+H { toggle-focus-highlight; }
+}
+```
+
+`focus-highlight` and `focus-highlight-clear` are what `newt-caret` sends.
+Other tools can use them too; the rectangle is relative to the focused window's surface, as toolkits report it:
+
+```sh
+niri msg action focus-highlight --id 12 --x 40 --y 96 --width 150 --height 34
+niri msg action focus-highlight-clear
+```
+
+Add `--no-follow` to draw it without panning the zoom.
+
+### Limits
+
+- It works with apps that support accessibility: GTK, Qt, Firefox, Chromium and LibreOffice. Electron apps such as Discord and VS Code only report their controls with their accessibility switch on (`--force-renderer-accessibility`).
+- Open menus and the drop-down lists of combo boxes aren't outlined yet: their items are laid out in a separate popup, and newt-caret can't place them on the window. While focus is in such a menu, the highlight is hidden.
+- When a window's own focus moves to its main area, some apps report the whole window as focused. The highlight skips anything that covers nearly the whole window.
+- If the app scrolls the focused control without moving focus, the outline stays where the control was until focus moves again.
+- Set `NEWT_CARET_DEBUG=1` when starting `newt-caret` to print each position it sends.
