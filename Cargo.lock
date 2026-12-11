@@ -2234,6 +2234,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "newt-caret"
+version = "26.4.0"
+dependencies = [
+ "anyhow",
+ "atspi",
+ "futures-lite",
+ "niri-ipc",
+ "zbus",
+]
+
+[[package]]
 name = "newt-notice"
 version = "26.4.0"
 dependencies = [
@@ -2243,6 +2254,16 @@ dependencies = [
  "serde",
  "toml",
  "zbus",
+]
+
+[[package]]
+name = "newt-speak"
+version = "26.4.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "niri-config",
+ "niri-ipc",
 ]
 
 [[package]]

@@ -34,7 +34,7 @@ use smithay::input::SeatHandler;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point, Rectangle, Transform, SERIAL_COUNTER};
+use smithay::utils::{Logical, Point, Rectangle, Size, Transform, SERIAL_COUNTER};
 use smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitor;
 use smithay::wayland::pointer_constraints::{with_pointer_constraint, PointerConstraint};
 use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
@@ -54,8 +54,8 @@ use crate::niri::{CastTarget, PointerVisibility, State};
 use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
 use crate::utils::spawning::{spawn, spawn_sh};
-use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
-use crate::zoom::{clamp_zoom, stepped_zoom, ZoomStep, MIN_ZOOM};
+use crate::utils::{center, get_monotonic_time, output_size, CastSessionId, ResizeEdge};
+use crate::zoom::{clamp_zoom, fit_rect, follow_rect, stepped_zoom, ZoomStep, MIN_ZOOM};
 
 pub mod backend_ext;
 pub mod move_grab;
@@ -644,10 +644,14 @@ impl State {
                 .find_mode(name)
                 .is_some_and(|mode| mode.binds.iter().any(|b| b.key == bind.key))
         });
-        let enters_mode = matches!(bind.action, Action::EnterMode(_));
+        // Entering a mode, or asking which keys a mode has, doesn't use up a one-shot mode.
+        let keeps_mode = matches!(
+            bind.action,
+            Action::EnterMode(_) | Action::ShowHotkeyOverlay
+        );
         let exit_mode = bind.exit_mode;
 
-        if !self.run_bind(bind) || enters_mode {
+        if !self.run_bind(bind) {
             return;
         }
 
@@ -667,7 +671,7 @@ impl State {
         }
 
         // Only the mode's own binds end a one-shot mode.
-        if !own_mode_bind {
+        if !own_mode_bind || keeps_mode {
             return;
         }
 
@@ -2107,7 +2111,8 @@ impl State {
                 self.niri.layout.expand_column_to_available_width();
             }
             Action::ShowHotkeyOverlay => {
-                if self.niri.hotkey_overlay.show() {
+                let mode = self.niri.active_mode.as_ref().map(|m| m.name.clone());
+                if self.niri.hotkey_overlay.show(mode.as_deref()) {
                     self.niri.queue_redraw_all();
 
                     #[cfg(feature = "dbus")]
@@ -2335,6 +2340,15 @@ impl State {
             Action::ZoomOut => self.zoom_action(|z, cfg| stepped_zoom(z, ZoomStep::Out, cfg)),
             Action::ZoomReset => self.zoom_action(|_, _| MIN_ZOOM),
             Action::SetZoom(FloatOrInt(level)) => self.zoom_action(|_, cfg| clamp_zoom(level, cfg)),
+            Action::ZoomToWindow => self.zoom_to_window(),
+            Action::ZoomFollowRect { id, rect } => self.zoom_follow_rect(id, rect),
+            Action::LocatePointer => {
+                if !self.niri.pointer_visibility.is_visible() {
+                    self.niri.pointer_visibility = PointerVisibility::Visible;
+                }
+                self.niri.locate_pointer.start(self.niri.clock.clone());
+                self.niri.queue_redraw_all();
+            }
             Action::EnterMode(name) => self.enter_mode(&name),
             Action::ExitMode => self.exit_mode(),
             Action::MinimizeWindow(id) => {
@@ -2591,6 +2605,89 @@ impl State {
         };
         let level = new_level(state.zoom.target(), &zoom_cfg);
         state.zoom.set_target(level, zoom_cfg.max, clock, anim_cfg);
+        self.niri.queue_redraw(&output);
+    }
+
+    /// Zooms the active output so the focused window fills its width, and puts the cursor on
+    /// the zoom focal point so the view stays put until the cursor moves.
+    fn zoom_to_window(&mut self) {
+        let Some(output) = self.niri.layout.active_output().cloned() else {
+            return;
+        };
+        let Some(rect) = self
+            .niri
+            .layout
+            .monitor_for_output(&output)
+            .and_then(|mon| mon.active_tile_rectangle())
+        else {
+            return;
+        };
+        let (zoom_cfg, anim_cfg) = {
+            let config = self.niri.config.borrow();
+            (config.zoom, config.animations.zoom.0)
+        };
+        let (level, focal) = fit_rect(rect, output_size(&output), &zoom_cfg);
+
+        if self.niri.tablet_cursor_location.is_none() {
+            // The focal point can sit on the output's far edge, which belongs to the next
+            // output; keep the cursor on this one.
+            let size = output_size(&output);
+            let inside = Point::from((
+                focal.x.min((size.w - 1.).max(0.)),
+                focal.y.min((size.h - 1.).max(0.)),
+            ));
+            let output_loc = self.niri.global_space.output_geometry(&output).unwrap().loc;
+            self.move_cursor(inside + output_loc.to_f64());
+        }
+
+        let clock = self.niri.clock.clone();
+        let Some(state) = self.niri.output_state.get_mut(&output) else {
+            return;
+        };
+        state.zoom.set_focal(focal);
+        state.zoom.set_target(level, zoom_cfg.max, clock, anim_cfg);
+        self.niri.queue_redraw(&output);
+    }
+
+    /// Pans the zoom so a rect in the focused window's surface, such as a text caret, is in view.
+    fn zoom_follow_rect(&mut self, id: Option<u64>, (x, y, w, h): (i32, i32, i32, i32)) {
+        let Some((mapped, output)) = self.niri.layout.focus_with_output() else {
+            return;
+        };
+        if id.is_some_and(|id| mapped.id().get() != id) {
+            return;
+        }
+        let output = output.clone();
+        // From the surface origin to the window geometry, which is what the layout positions.
+        let geometry_loc = mapped.window.geometry().loc.to_f64();
+        let Some(window) = self
+            .niri
+            .layout
+            .monitor_for_output(&output)
+            .and_then(|mon| mon.active_window_rectangle())
+        else {
+            return;
+        };
+        let loc = window.loc - geometry_loc + Point::from((f64::from(x), f64::from(y)));
+        let rect = Rectangle::new(loc, Size::from((f64::from(w.max(1)), f64::from(h.max(1)))));
+
+        let Some(state) = self.niri.output_state.get_mut(&output) else {
+            return;
+        };
+        let zoom = state.zoom.target();
+        let focal = state.zoom.focal();
+        let new = follow_rect(rect, focal, zoom, output_size(&output));
+        if new == focal {
+            return;
+        }
+        state.zoom.set_focal(new);
+
+        // The focal point follows the cursor, so move the cursor along; else the next mouse
+        // motion would snap the view back.
+        if self.niri.tablet_cursor_location.is_none() {
+            let output_loc = self.niri.global_space.output_geometry(&output).unwrap().loc;
+            self.move_cursor(new + output_loc.to_f64());
+        }
         self.niri.queue_redraw(&output);
     }
 
@@ -4883,6 +4980,7 @@ pub(crate) fn allowed_when_locked(action: &Action) -> bool {
             | Action::ZoomOut
             | Action::ZoomReset
             | Action::SetZoom(_)
+            | Action::LocatePointer
             // The screen filter must stay on the lock screen.
             | Action::ToggleInvert
             | Action::ToggleScreenDim
@@ -4906,6 +5004,7 @@ fn allowed_during_screenshot(action: &Action) -> bool {
             | Action::ZoomOut
             | Action::ZoomReset
             | Action::SetZoom(_)
+            | Action::LocatePointer
             | Action::ToggleInvert
             | Action::ToggleScreenDim
             | Action::ScreenDimOn

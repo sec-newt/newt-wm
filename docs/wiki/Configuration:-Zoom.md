@@ -29,6 +29,63 @@ zoom {
 - `set-zoom <level>`: set an exact zoom level, clamped to 1.0 through `max`. Integers work too, e.g. `set-zoom 4`.
   In config binds the level must be between 1 and 100, or the config fails to parse; an accepted level is then clamped to `max`.
   From the command line (`niri msg action set-zoom <level>`) any number is accepted and clamped to 1.0 through `max`.
+- `zoom-to-window`: zoom the output with the focused window so that window fills the screen width, up to `max`.
+  A window that fits is centred on screen; a taller one shows its top edge first.
+  The cursor moves to the zoom's centre point, so the view stays put until you move it.
+  A window as wide as the screen resets the zoom to 1.0.
+
+### Find the pointer
+
+The `locate-pointer` action draws a ring around the cursor that shrinks onto it, twice, over about a second and a half.
+It also shows a pointer that was hidden while typing.
+The ring is drawn on the monitor only, never in screenshots or screencasts, and is magnified along with everything else while zoomed.
+
+```kdl
+locate-pointer {
+    // Ring color.
+    color "#ffd900"
+
+    // Radius the ring starts at, in logical pixels. Between 50 and 2000.
+    size 250
+}
+
+binds {
+    Mod+Slash { locate-pointer; }
+}
+```
+
+### Follow the text caret
+
+`newt-caret` is a small helper that keeps the text caret in view while you type, so you don't have to steer the zoom with the mouse.
+Apps report caret moves on the accessibility bus (AT-SPI), the same way they do for the Orca screen reader.
+For each move in the focused window, `newt-caret` sends newt-wm the caret's position, and newt-wm pans just far enough to keep it 64 screen pixels from the edge.
+When zoom is off, newt-wm ignores it.
+
+Build it and start it with your session:
+
+```sh
+cargo build --release -p newt-caret
+cp target/release/newt-caret ~/.local/bin/
+```
+
+```kdl
+spawn-at-startup "newt-caret"
+```
+
+The view pans by moving the pointer, since the zoom follows the pointer.
+With `cursor { hide-when-typing; }` the pointer stays hidden while you type.
+Moving the mouse carries on from there, without a jump.
+
+It works with apps that support accessibility: GTK, Qt, Firefox, Chromium, LibreOffice and others.
+Terminals without accessibility support, such as foot and Alacritty, don't report their caret.
+`newt-caret` needs `at-spi2-core`, which most desktops already have.
+Set `NEWT_CARET_DEBUG=1` to print each caret position it sends.
+
+Other tools can pan the zoom the same way with the `zoom-follow-rect` action. The rectangle is relative to the focused window's surface:
+
+```sh
+niri msg action zoom-follow-rect --x 120 --y 300 --width 2 --height 20
+```
 
 ### Default binds
 

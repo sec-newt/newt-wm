@@ -348,6 +348,12 @@ impl<W: LayoutElement> FloatingSpace<W> {
     /// Returns the geometry of the active tile relative to and clamped to the working area.
     ///
     /// During animations, assumes the final tile position.
+    /// The whole active tile, also the parts outside the working area.
+    pub fn active_tile_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
+        let (tile, offset) = self.tiles_with_offsets().next()?;
+        Some(Rectangle::new(offset, tile.tile_size()))
+    }
+
     pub fn active_tile_visual_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
         let (tile, offset) = self.tiles_with_offsets().next()?;
 
@@ -355,6 +361,15 @@ impl<W: LayoutElement> FloatingSpace<W> {
         let tile_rect = Rectangle::new(offset, tile_size);
 
         self.working_area.intersection(tile_rect)
+    }
+
+    /// The active window's own geometry (without borders) in the workspace view.
+    pub fn active_window_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
+        let (tile, offset) = self.tiles_with_offsets().next()?;
+        Some(Rectangle::new(
+            offset + tile.window_loc(),
+            tile.window_size(),
+        ))
     }
 
     pub fn popup_target_rect(&self, id: &W::Id) -> Option<Rectangle<f64, Logical>> {

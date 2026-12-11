@@ -520,9 +520,10 @@ fn make_ipc_window(
     mapped: &Mapped,
     workspace_id: Option<WorkspaceId>,
     is_minimized: bool,
-    scratchpad: Option<String>,
+    scratchpad: Option<(String, bool)>,
     layout: WindowLayout,
 ) -> niri_ipc::Window {
+    let is_scratchpad_hidden = scratchpad.as_ref().is_some_and(|(_, hidden)| *hidden);
     with_toplevel_role(mapped.toplevel(), |role| niri_ipc::Window {
         id: mapped.id().get(),
         title: role.title.clone(),
@@ -533,17 +534,21 @@ fn make_ipc_window(
         is_floating: mapped.is_floating(),
         is_urgent: mapped.is_urgent(),
         is_minimized,
-        scratchpad,
+        scratchpad: scratchpad.map(|(name, _)| name),
+        is_scratchpad_hidden,
         layout,
         focus_timestamp: mapped.get_focus_timestamp().map(Timestamp::from),
     })
 }
 
-/// Name of the scratchpad the window is in, shown or hidden.
-fn scratchpad_name(layout: &crate::layout::Layout<Mapped>, mapped: &Mapped) -> Option<String> {
+/// Name of the scratchpad the window is in, and whether it is hidden there.
+fn scratchpad_name(
+    layout: &crate::layout::Layout<Mapped>,
+    mapped: &Mapped,
+) -> Option<(String, bool)> {
     layout
         .scratchpad_of(&mapped.window)
-        .map(|(name, _)| name.to_owned())
+        .map(|(name, hidden)| (name.to_owned(), hidden))
 }
 
 /// The IPC windows, as `niri msg windows` would list them.
@@ -758,7 +763,8 @@ impl State {
             let mut changed = ipc_win.workspace_id != workspace_id
                 || ipc_win.is_floating != mapped.is_floating()
                 || ipc_win.is_minimized != is_minimized
-                || ipc_win.scratchpad != scratchpad;
+                || ipc_win.scratchpad.as_deref() != scratchpad.as_ref().map(|(n, _)| n.as_str())
+                || ipc_win.is_scratchpad_hidden != scratchpad.as_ref().is_some_and(|(_, h)| *h);
 
             changed |= with_toplevel_role(mapped.toplevel(), |role| {
                 ipc_win.title != role.title || ipc_win.app_id != role.app_id

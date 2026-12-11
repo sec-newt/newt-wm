@@ -1,0 +1,16 @@
+[package]
+name = "newt-caret"
+description = "Keeps the text caret in view while newt-wm is zoomed in"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# The same AT-SPI and D-Bus crates the compositor already builds, on the async-io executor.
+atspi = { version = "0.25", default-features = false, features = ["async-std"] }
+futures-lite = "2.6"
+niri-ipc = { path = "../niri-ipc" }
+zbus = { version = "5.13.2", default-features = false, features = ["async-io"] }
