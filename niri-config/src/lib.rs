@@ -2206,6 +2206,8 @@ mod tests {
                 off: false,
                 backend: SpeechDispatcher,
                 command: None,
+                piper_voice: None,
+                piper_unload_after_secs: 600,
                 volume: 0,
                 rate: 0,
                 announce_focus: false,

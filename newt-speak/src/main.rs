@@ -4,6 +4,7 @@
 //! config section asks for. The other subcommands are one-shot helpers to bind to keys.
 
 mod announcer;
+mod piper;
 mod speaker;
 mod ssip;
 
@@ -318,7 +319,11 @@ fn run_daemon(config_path: Option<PathBuf>, speech: Speech) -> anyhow::Result<()
     let mut orca = OrcaCheck::default();
 
     loop {
-        let received = match daemon.next_deadline() {
+        let deadline = match (daemon.next_deadline(), speaker.next_deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let received = match deadline {
             Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
             None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
@@ -344,6 +349,7 @@ fn run_daemon(config_path: Option<PathBuf>, speech: Speech) -> anyhow::Result<()
             Err(RecvTimeoutError::Timeout) => {}
         }
         daemon.tick(Instant::now(), focus_on, speaker.as_mut());
+        speaker.tick(Instant::now());
     }
 }
 

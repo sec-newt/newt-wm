@@ -15,8 +15,13 @@ speech {
     // Turn newt-speak off entirely.
     // off
 
-    // "speech-dispatcher" (default) or "command".
+    // "speech-dispatcher" (default), "piper" or "command".
     backend "speech-dispatcher"
+
+    // With backend "piper": the voice, and how long to stay silent before unloading it
+    // (0 keeps it loaded). Without piper-voice, the first .onnx in ~/.local/share/piper-voices.
+    // piper-voice "~/.local/share/piper-voices/en_US-lessac-medium.onnx"
+    // piper-unload-after-secs 600
 
     // With backend "command": the program to run. The text is its last argument.
     // command "tts-speak.sh"
@@ -83,6 +88,24 @@ A focus sentence is cut off by any newer speech, so moving focus quickly only sp
 
 Speech Dispatcher plays its audio as its own stream, so it also has its own volume slider in a mixer such as `pavucontrol`.
 
+**Piper** speaks with a [Piper](https://github.com/rhasspy/piper) neural voice directly, without Speech Dispatcher.
+It needs the `piper` program (or `piper-tts`), a voice (`.onnx` plus its `.onnx.json`), and `pw-play` (or `aplay`).
+Without `piper-voice`, it uses the first `.onnx` (by name) in `~/.local/share/piper-voices`, or `$XDG_DATA_HOME/piper-voices` when `XDG_DATA_HOME` is set and not empty (then `piper/voices` in the same place).
+
+```kdl
+speech {
+    backend "piper"
+    piper-voice "~/.local/share/piper-voices/en_US-lessac-medium.onnx"
+}
+```
+
+`newt-speak` keeps the voice loaded and streams its audio, so speech starts about a tenth of a second after an announcement, and a long sentence starts playing before Piper has finished it.
+Loading the voice takes a few hundred milliseconds; that happens on the first announcement, after the voice was unloaded, and when a new announcement cuts off one that is still playing.
+After `piper-unload-after-secs` of silence (default 600, so ten minutes) the voice is unloaded to free its memory; set it to 0 to keep it loaded.
+`rate` changes how fast the voice speaks (100 is twice as fast, -100 half as fast).
+`volume` can only turn it down, because the stream is already at full volume; it plays with the Accessibility role, so it also gets its own slider in `pavucontrol`.
+Any new announcement cuts off the one before it.
+
 **Command** runs any program with the text as its last argument, for example an existing text-to-speech script.
 It runs through `sh`, so `~/` paths and extra arguments work:
 
@@ -94,7 +117,7 @@ speech {
 ```
 
 A new announcement stops the previous program first.
-The `volume` and `rate` settings only apply to Speech Dispatcher.
+The `volume` and `rate` settings only apply to Speech Dispatcher and Piper.
 
 ### Orca
 

@@ -1,11 +1,13 @@
-//! Where sentences go: Speech Dispatcher, or any command.
+//! Where sentences go: Speech Dispatcher, Piper, or any command.
 
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::time::Instant;
 
 use niri_config::{Speech, SpeechBackend};
 
+use crate::piper::PiperSpeaker;
 use crate::runtime_dir;
 use crate::ssip::{Priority, Ssip};
 
@@ -16,12 +18,37 @@ pub trait Speaker {
     /// Waits until the last sentence has been handed over, for one-shot commands that exit
     /// right after speaking.
     fn finish(&mut self) {}
+    /// When the speaker next wants [`Speaker::tick`], such as to unload a voice.
+    fn next_deadline(&self) -> Option<Instant> {
+        None
+    }
+    fn tick(&mut self, _now: Instant) {}
 }
 
 pub fn from_config(speech: &Speech) -> Box<dyn Speaker> {
     match speech.backend {
         SpeechBackend::SpeechDispatcher => Box::new(SpeechDispatcher::new(speech)),
         SpeechBackend::Command => Box::new(CommandSpeaker::new(speech)),
+        SpeechBackend::Piper => Box::new(PiperSpeaker::new(speech)),
+    }
+}
+
+/// Records `pid` in the pid file so `newt-speak stop` can stop it, and returns the record.
+pub fn write_record(pid: u32) -> Option<String> {
+    let path = CommandSpeaker::pid_file()?;
+    let record = format!("{pid} {}", process_start_time(pid)?);
+    fs::write(path, &record).ok()?;
+    Some(record)
+}
+
+/// Removes the pid file if it still holds `record`. Another newt-speak may have started a newer
+/// program since, and `newt-speak stop` needs that one's record.
+pub fn remove_record(record: Option<String>) {
+    let (Some(record), Some(path)) = (record, CommandSpeaker::pid_file()) else {
+        return;
+    };
+    if fs::read_to_string(&path).is_ok_and(|content| content == record) {
+        let _ = fs::remove_file(path);
     }
 }
 
@@ -120,15 +147,8 @@ impl CommandSpeaker {
         }
     }
 
-    /// Removes the pid file if it still holds this speaker's record. Another newt-speak may have
-    /// started a newer program since, and `newt-speak stop` needs that one's record.
     fn remove_own_record(&mut self) {
-        let (Some(record), Some(path)) = (self.record.take(), Self::pid_file()) else {
-            return;
-        };
-        if fs::read_to_string(&path).is_ok_and(|content| content == record) {
-            let _ = fs::remove_file(path);
-        }
+        remove_record(self.record.take());
     }
 
     /// Stops the speech program a daemon started, as recorded in the pid file.
@@ -182,14 +202,7 @@ impl Speaker for CommandSpeaker {
             .spawn()
         {
             Ok(child) => {
-                if let (Some(path), Some(start)) =
-                    (Self::pid_file(), process_start_time(child.id()))
-                {
-                    let record = format!("{} {start}", child.id());
-                    if fs::write(path, &record).is_ok() {
-                        self.record = Some(record);
-                    }
-                }
+                self.record = write_record(child.id());
                 self.child = Some(child);
             }
             Err(err) => eprintln!("newt-speak: can't run {command:?}: {err}"),
