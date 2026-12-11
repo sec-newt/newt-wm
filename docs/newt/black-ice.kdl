@@ -322,7 +322,9 @@ mode "a11y" {
 }
 
 // Spoken announcements (newt-speak). The W, X and A keys in A11Y mode above drive it.
-// Choose the voice in Speech Dispatcher (`spd-conf`), for example a Piper voice.
+// The Piper backend needs `piper` (or `piper-tts`), `pw-play` (or `aplay`) and a voice: an .onnx
+// file with its .onnx.json in ~/.local/share/piper-voices, or set `piper-voice`. Without Piper,
+// delete the backend line to speak through Speech Dispatcher (voice chosen with `spd-conf`).
 spawn-at-startup "newt-speak"
 speech {
     backend "piper"           // Piper voice, kept loaded; unloads after 10 idle minutes

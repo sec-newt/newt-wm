@@ -174,9 +174,12 @@ Scratchpads:
 ### Pending hand checks: speech
 
 Build both programs with `cargo build --release -p niri -p newt-speak`, and put `newt-speak`
-on `PATH` (for example a link in `~/.local/bin`). Install `speech-dispatcher` and choose its
-voice with `spd-conf`. Use `docs/newt/black-ice.kdl`, which starts `newt-speak` and binds it in
-the A11Y mode.
+on `PATH` (for example a link in `~/.local/bin`). Use `docs/newt/black-ice.kdl`, which starts
+`newt-speak`, binds it in the A11Y mode and uses the Piper backend. That needs `piper` (or
+`piper-tts`), `pw-play` (or `aplay`), and a Piper voice (`.onnx` plus its `.onnx.json`) in
+`~/.local/share/piper-voices` or named with `piper-voice`. To use Speech Dispatcher instead,
+delete the `backend "piper"` line, install `speech-dispatcher` and choose its voice with
+`spd-conf`.
 
 - [ ] `newt-speak say "hello"` speaks in the chosen voice.
 - [ ] Switching workspace, a mode on and off, minimize and restore, and showing and hiding a
@@ -188,5 +191,5 @@ the A11Y mode.
       too, live on save.
 - [ ] Full session with Orca running: workspace switches are spoken once, not twice, and Orca
       reads mode, minimize and scratchpad changes.
-- [ ] Killing `speech-dispatcher` mid-session: the next announcement still works.
+- [ ] With the Speech Dispatcher backend, killing `speech-dispatcher` mid-session: the next announcement still works.
 - [ ] Quitting newt-wm also ends `newt-speak`.

@@ -82,14 +82,23 @@ impl Clock {
         self.end = Some(from + Duration::from_secs_f64(secs));
     }
 
+    /// Until when the current sentence counts as being made or played, if there is one.
+    fn busy_until(&self) -> Option<Instant> {
+        let waiting = self.waiting_since.map(|since| since + STUCK);
+        let playing = self.end.map(|end| end + PLAYER_LATENCY);
+        waiting.into_iter().chain(playing).max()
+    }
+
     /// Whether a sentence is still being made or played at `now`.
     fn busy(&self, now: Instant) -> bool {
-        if let Some(since) = self.waiting_since {
-            if now.saturating_duration_since(since) < STUCK {
-                return true;
-            }
-        }
-        self.end.is_some_and(|end| now < end + PLAYER_LATENCY)
+        self.busy_until().is_some_and(|until| now < until)
+    }
+
+    /// When to check again for unloading: `unload_after` after the last activity, but not
+    /// while a sentence is still busy (so the daemon doesn't spin waiting for it).
+    fn unload_check_at(&self, started: Instant, unload_after: Duration) -> Instant {
+        let idle = self.last_active(started) + unload_after;
+        self.busy_until().map_or(idle, |until| until.max(idle))
     }
 
     /// When the speaker last made a sound, or was asked to; `started` if neither yet.
@@ -132,7 +141,6 @@ impl PiperSpeaker {
             .arg("--model")
             .arg(&voice)
             .arg("--output_raw")
-            .arg("--quiet")
             .arg("--length_scale")
             .arg(format!("{:.3}", length_scale(self.rate)))
             .stdin(Stdio::piped())
@@ -143,7 +151,8 @@ impl PiperSpeaker {
         let stdin = piper.stdin.take().unwrap();
         let mut audio = piper.stdout.take().unwrap();
 
-        let mut player = match player_command(sample_rate, self.volume)
+        let (mut player_cmd, gain) = player_command(sample_rate, self.volume);
+        let mut player = match player_cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -163,12 +172,14 @@ impl PiperSpeaker {
         let thread_clock = clock.clone();
         thread::spawn(move || {
             let mut buf = [0u8; 4096];
+            let mut gain = Gain::new(gain);
+            let mut scaled = Vec::new();
             loop {
                 let n = match audio.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => n,
                 };
-                if sink.write_all(&buf[..n]).is_err() {
+                if sink.write_all(gain.apply(&buf[..n], &mut scaled)).is_err() {
                     break;
                 }
                 thread_clock.lock().unwrap().played(n, Instant::now());
@@ -218,11 +229,14 @@ impl Speaker for PiperSpeaker {
         }
 
         let now = Instant::now();
-        if let Some(running) = &self.running {
+        if let Some(running) = &mut self.running {
             let clock = running.clock.lock().unwrap();
-            let restart = clock.dead || clock.busy(now);
+            let busy_or_dead = clock.dead || clock.busy(now);
             drop(clock);
-            if restart {
+            // `newt-speak stop` while idle kills the player but leaves Piper running.
+            let exited = matches!(running.piper.try_wait(), Ok(Some(_)) | Err(_))
+                || matches!(running.player.try_wait(), Ok(Some(_)) | Err(_));
+            if busy_or_dead || exited {
                 self.stop();
             }
         }
@@ -280,7 +294,8 @@ impl Speaker for PiperSpeaker {
     fn next_deadline(&self) -> Option<Instant> {
         let running = self.running.as_ref()?;
         let unload_after = self.unload_after?;
-        Some(running.clock.lock().unwrap().last_active(running.started) + unload_after)
+        let clock = running.clock.lock().unwrap();
+        Some(clock.unload_check_at(running.started, unload_after))
     }
 
     fn tick(&mut self, now: Instant) {
@@ -315,7 +330,9 @@ fn piper_command() -> Command {
     Command::new(name)
 }
 
-fn player_command(sample_rate: u32, volume: i32) -> Command {
+/// The player, and the gain to apply to the audio ourselves when the player has no volume
+/// setting.
+fn player_command(sample_rate: u32, volume: i32) -> (Command, f64) {
     if find_in_path("pw-play").is_some() {
         let mut cmd = Command::new("pw-play");
         cmd.args(["--raw", "--format", "s16", "--channels", "1"])
@@ -326,12 +343,44 @@ fn player_command(sample_rate: u32, volume: i32) -> Command {
             .arg("--volume")
             .arg(format!("{:.2}", player_volume(volume)))
             .arg("-");
-        cmd
+        (cmd, 1.)
     } else {
         let mut cmd = Command::new("aplay");
         cmd.args(["-q", "-t", "raw", "-f", "S16_LE", "-c", "1", "-r"])
             .arg(sample_rate.to_string());
-        cmd
+        (cmd, player_volume(volume))
+    }
+}
+
+/// Scales 16-bit little-endian samples, for a player without its own volume (`aplay`).
+struct Gain {
+    gain: f64,
+    /// The first byte of a sample split across two reads.
+    carry: Option<u8>,
+}
+
+impl Gain {
+    fn new(gain: f64) -> Self {
+        Self { gain, carry: None }
+    }
+
+    /// The bytes to hand to the player for `data`: `data` itself at full volume, otherwise
+    /// the whole samples scaled into `out`.
+    fn apply<'a>(&mut self, data: &'a [u8], out: &'a mut Vec<u8>) -> &'a [u8] {
+        if self.gain >= 1. {
+            return data;
+        }
+        out.clear();
+        let mut bytes = self.carry.take().into_iter().chain(data.iter().copied());
+        while let Some(lo) = bytes.next() {
+            let Some(hi) = bytes.next() else {
+                self.carry = Some(lo);
+                break;
+            };
+            let sample = f64::from(i16::from_le_bytes([lo, hi])) * self.gain;
+            out.extend_from_slice(&(sample.round() as i16).to_le_bytes());
+        }
+        out
     }
 }
 
@@ -445,6 +494,48 @@ mod tests {
         assert!(clock.busy(t0 + Duration::from_millis(1200)));
         assert!(!clock.busy(t0 + Duration::from_millis(1100) + PLAYER_LATENCY));
         assert_eq!(clock.last_active(t0), t0 + Duration::from_millis(1100));
+    }
+
+    #[test]
+    fn unload_check_waits_for_a_busy_sentence() {
+        let t0 = Instant::now();
+        let mut clock = Clock::new(1000.);
+        let after = Duration::from_secs(1);
+        assert_eq!(clock.unload_check_at(t0, after), t0 + after, "idle");
+
+        // Waiting on Piper: don't wake (and spin) before the sentence could time out.
+        clock.waiting_since = Some(t0);
+        assert_eq!(clock.unload_check_at(t0, after), t0 + STUCK);
+
+        // Long idle timeout: the idle deadline still wins.
+        let after = Duration::from_secs(600);
+        assert_eq!(clock.unload_check_at(t0, after), t0 + after);
+    }
+
+    #[test]
+    fn gain_scales_samples_across_reads() {
+        let samples: Vec<u8> = [1000i16, -2000, 3001]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        let mut out = Vec::new();
+
+        let mut full = Gain::new(1.);
+        assert_eq!(full.apply(&samples, &mut out), &samples[..]);
+
+        // Split mid-sample: the odd byte waits for the next read.
+        let mut half = Gain::new(0.5);
+        let first = half.apply(&samples[..3], &mut out).to_vec();
+        let second = half.apply(&samples[3..], &mut out).to_vec();
+        let scaled: Vec<i16> = [first, second]
+            .concat()
+            .chunks(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        assert_eq!(scaled, [500, -1000, 1501]);
+
+        let mut mute = Gain::new(0.);
+        assert!(mute.apply(&samples, &mut out).iter().all(|&b| b == 0));
     }
 
     #[test]
