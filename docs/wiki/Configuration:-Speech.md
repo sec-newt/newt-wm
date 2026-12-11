@@ -90,7 +90,7 @@ Speech Dispatcher plays its audio as its own stream, so it also has its own volu
 
 **Piper** speaks with a [Piper](https://github.com/rhasspy/piper) neural voice directly, without Speech Dispatcher.
 It needs the `piper` program (or `piper-tts`), a voice (`.onnx` plus its `.onnx.json`), and `pw-play` (or `aplay`).
-Without `piper-voice`, it uses the first `.onnx` (by name) in `~/.local/share/piper-voices`, or `$XDG_DATA_HOME/piper-voices` when `XDG_DATA_HOME` is set (then `piper/voices` in the same place).
+Without `piper-voice`, it uses the first `.onnx` (by name) in `~/.local/share/piper-voices`, or `$XDG_DATA_HOME/piper-voices` when `XDG_DATA_HOME` is set and not empty (then `piper/voices` in the same place).
 
 ```kdl
 speech {

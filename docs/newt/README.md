@@ -177,7 +177,7 @@ Build both programs with `cargo build --release -p niri -p newt-speak`, and put 
 on `PATH` (for example a link in `~/.local/bin`). Use `docs/newt/black-ice.kdl`, which starts
 `newt-speak`, binds it in the A11Y mode and uses the Piper backend. That needs `piper` (or
 `piper-tts`), `pw-play` (or `aplay`), and a Piper voice (`.onnx` plus its `.onnx.json`) in
-`~/.local/share/piper-voices` (`$XDG_DATA_HOME/piper-voices` when `XDG_DATA_HOME` is set) or
+`~/.local/share/piper-voices` (`$XDG_DATA_HOME/piper-voices` when `XDG_DATA_HOME` is set and not empty) or
 named with `piper-voice`. To use Speech Dispatcher instead,
 delete the `backend "piper"` line, install `speech-dispatcher` and choose its voice with
 `spd-conf`.
@@ -188,9 +188,10 @@ delete the `backend "piper"` line, install `speech-dispatcher` and choose its vo
 - [ ] `A` in A11Y mode says "Focus announcements on"; quick Left/Right presses then speak only
       the window focus lands on.
 - [ ] `W` speaks the focused window; `X` cuts a long sentence off.
-- [ ] `volume` in the `speech` section changes the speech volume, live on save. With PipeWire
-      or PulseAudio, speech also has its own slider in `pavucontrol` (not with ALSA-only
-      `aplay`).
+- [ ] `volume` in the `speech` section changes the speech volume when saved: with Piper,
+      saving stops a sentence that is playing and the next sentence uses the new volume.
+      With PipeWire or PulseAudio, speech also has its own slider in `pavucontrol` (not with
+      ALSA-only `aplay`).
 - [ ] Full session with Orca running: workspace switches are spoken once, not twice, and Orca
       reads mode, minimize and scratchpad changes.
 - [ ] With the Speech Dispatcher backend, killing `speech-dispatcher` mid-session: the next announcement still works.
