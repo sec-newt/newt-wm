@@ -276,3 +276,80 @@ impl MergeWith<LocatePointerPart> for LocatePointer {
         merge_clone!((self, part), color);
     }
 }
+
+/// Newt Notice: attention badges drawn under the pointer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notice {
+    pub off: bool,
+    /// Badge size in logical pixels; it grows with zoom, like the cursor.
+    pub badge_size: f64,
+    /// Gap from the pointer tip down to the badges, in logical pixels.
+    pub offset: f64,
+    /// Badges shown before the rest are summed up as "+N".
+    pub max_visible: u8,
+    /// How long a window must stay focused before its normal and low badges clear.
+    pub dwell_ms: u32,
+    /// How long a low-priority badge stays.
+    pub low_expire_secs: u32,
+    pub no_sound: bool,
+    /// Program that plays a sound file given as its last argument.
+    pub sound_command: String,
+    pub sound_urgent: String,
+    pub sound_normal: String,
+}
+
+impl Default for Notice {
+    fn default() -> Self {
+        Self {
+            off: false,
+            badge_size: 16.,
+            offset: 40.,
+            max_visible: 3,
+            dwell_ms: 2000,
+            low_expire_secs: 600,
+            no_sound: false,
+            sound_command: String::from("pw-play"),
+            sound_urgent: String::from("/usr/share/sounds/freedesktop/stereo/dialog-warning.oga"),
+            sound_normal: String::from("/usr/share/sounds/freedesktop/stereo/message.oga"),
+        }
+    }
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
+pub struct NoticePart {
+    #[knuffel(child)]
+    pub off: Option<Flag>,
+    #[knuffel(child, unwrap(argument))]
+    pub badge_size: Option<FloatOrInt<8, 256>>,
+    #[knuffel(child, unwrap(argument))]
+    pub offset: Option<FloatOrInt<0, 500>>,
+    #[knuffel(child, unwrap(argument))]
+    pub max_visible: Option<u8>,
+    #[knuffel(child, unwrap(argument))]
+    pub dwell_ms: Option<u32>,
+    #[knuffel(child, unwrap(argument))]
+    pub low_expire_secs: Option<u32>,
+    #[knuffel(child)]
+    pub no_sound: Option<Flag>,
+    #[knuffel(child, unwrap(argument))]
+    pub sound_command: Option<String>,
+    #[knuffel(child, unwrap(argument))]
+    pub sound_urgent: Option<String>,
+    #[knuffel(child, unwrap(argument))]
+    pub sound_normal: Option<String>,
+}
+
+impl MergeWith<NoticePart> for Notice {
+    fn merge_with(&mut self, part: &NoticePart) {
+        merge!((self, part), off, badge_size, offset, no_sound);
+        merge_clone!(
+            (self, part),
+            max_visible,
+            dwell_ms,
+            low_expire_secs,
+            sound_command,
+            sound_urgent,
+            sound_normal,
+        );
+    }
+}

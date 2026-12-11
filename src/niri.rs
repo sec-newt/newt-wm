@@ -144,6 +144,7 @@ use crate::layout::{
     HitType, Layout, LayoutElement as _, LayoutElementRenderElement, MonitorRenderElement,
 };
 use crate::niri_render_elements;
+use crate::notice::NoticeQueue;
 use crate::protocols::ext_workspace::{self, ExtWorkspaceManagerState};
 use crate::protocols::foreign_toplevel::{self, ForeignToplevelManagerState};
 use crate::protocols::gamma_control::GammaControlManagerState;
@@ -173,6 +174,7 @@ use crate::ui::exit_confirm_dialog::{ExitConfirmDialog, ExitConfirmDialogRenderE
 use crate::ui::hotkey_overlay::HotkeyOverlay;
 use crate::ui::locate_pointer::LocatePointer;
 use crate::ui::mru::{MruCloseRequest, WindowMruUi, WindowMruUiRenderElement};
+use crate::ui::notice_strip::NoticeStrip;
 use crate::ui::screen_transition::{self, ScreenTransition};
 use crate::ui::screenshot_ui::{OutputScreenshot, ScreenshotUi, ScreenshotUiRenderElement};
 use crate::utils::scale::{closest_representable_scale, guess_monitor_scale};
@@ -406,6 +408,11 @@ pub struct Niri {
     pub screenshot_ui: ScreenshotUi,
     pub config_error_notification: ConfigErrorNotification,
     pub hotkey_overlay: HotkeyOverlay,
+    /// Newt Notice attention badges, and their drawing under the pointer.
+    pub notices: NoticeQueue,
+    pub notice_strip: NoticeStrip,
+    /// Timer for the next badge dwell or expiry, with its deadline.
+    pub notice_timer: Option<(RegistrationToken, Duration)>,
     pub exit_confirm_dialog: ExitConfirmDialog,
     pub locate_pointer: LocatePointer,
 
@@ -862,6 +869,7 @@ impl State {
         self.refresh_ipc_outputs();
         self.ipc_refresh_layout();
         self.ipc_refresh_keyboard_layout_index();
+        self.refresh_notices();
 
         // Needs to be called after updating the keyboard focus.
         #[cfg(feature = "dbus")]
@@ -2700,6 +2708,9 @@ impl Niri {
             screenshot_ui,
             config_error_notification,
             hotkey_overlay,
+            notices: NoticeQueue::new(),
+            notice_strip: NoticeStrip::new(),
+            notice_timer: None,
             exit_confirm_dialog,
             locate_pointer: LocatePointer::new(),
 
@@ -3839,6 +3850,43 @@ impl Niri {
         }
     }
 
+    /// Draws the Newt Notice badges under the pointer, if the pointer is on this output and
+    /// the focused window isn't fullscreen.
+    fn render_notice_strip<R: NiriRenderer>(
+        &self,
+        renderer: &mut R,
+        output: &Output,
+        push: &mut dyn FnMut(PrimaryGpuTextureRenderElement),
+    ) {
+        if self
+            .layout
+            .focus()
+            .is_some_and(|m| m.sizing_mode().is_fullscreen())
+        {
+            return;
+        }
+        let output_geo = self.global_space.output_geometry(output).unwrap();
+        let pointer = self
+            .tablet_cursor_location
+            .unwrap_or_else(|| self.seat.get_pointer().unwrap().current_location());
+        if !output_geo.to_f64().contains(pointer) {
+            return;
+        }
+        let pointer = pointer - output_geo.loc.to_f64();
+        let config = self.config.borrow();
+        let scale = output.current_scale().fractional_scale();
+        if let Some(elem) = self.notice_strip.render(
+            renderer,
+            &self.notices,
+            &config.notice,
+            pointer,
+            output_size(output),
+            scale,
+        ) {
+            push(elem);
+        }
+    }
+
     pub fn render_pointer<R: NiriRenderer>(
         &self,
         renderer: &mut R,
@@ -4502,6 +4550,11 @@ impl Niri {
         // The pointer goes on the top.
         if include_pointer && self.pointer_visibility.is_visible() {
             self.render_pointer(ctx.renderer, output, &mut |elem| push(elem.into()));
+
+            // Attention badges just under it, on screen only.
+            if ctx.target == RenderTarget::Output && ctx.display_aids && !self.notices.is_empty() {
+                self.render_notice_strip(ctx.renderer, output, &mut |elem| push(elem.into()));
+            }
         }
 
         // Just under it, the find-my-pointer ring, on the live display only.

@@ -79,7 +79,19 @@ binds {
     // Minimize. These replace the stock workspace binds on the same keys.
     Mod+Page_Down { minimize-window; }
     Mod+Page_Up   { restore-minimized; }
+
+    // Newt Notice: go to what the first badge under the pointer is about, or clear them all.
+    Mod+N       { notice-jump; }
+    Mod+Shift+N { notice-dismiss-all; }
 }
+
+// Newt Notice badges under the pointer: a bit bigger than the default 16 to match a big cursor.
+notice {
+    badge-size 24
+}
+// Watches notifications and urgent windows and raises the badges. Build it with
+// `cargo build --release -p newt-notice` and put target/release/newt-notice on your PATH.
+spawn-at-startup "newt-notice"
 
 // The drop-down terminal: starts hidden in the "terminal" scratchpad, shown with Mod+Ctrl+Return.
 window-rule {
@@ -190,6 +202,12 @@ mode "a11y" {
 
         I { toggle-invert; }
         D { toggle-screen-dim; }
+
+        // Go to the 1st, 2nd or 3rd badge under the pointer; Shift+N mutes the badge sounds.
+        "1" { notice-jump 1; }
+        "2" { notice-jump 2; }
+        "3" { notice-jump 3; }
+        Shift+N { toggle-notice-sound; }
 
         R { spawn-sh "~/.config/hypr/scripts/read-selection.sh"; }
         W { spawn "newt-speak" "window"; }

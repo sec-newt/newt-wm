@@ -88,6 +88,7 @@ pub struct Config {
     pub screenshot_path: ScreenshotPath,
     pub clipboard: Clipboard,
     pub hotkey_overlay: HotkeyOverlay,
+    pub notice: Notice,
     pub config_notification: ConfigNotification,
     pub animations: Animations,
     pub blur: Blur,
@@ -219,6 +220,7 @@ where
                 "cursor" => m_merge!(cursor),
                 "clipboard" => m_merge!(clipboard),
                 "hotkey-overlay" => m_merge!(hotkey_overlay),
+                "notice" => m_merge!(notice),
                 "config-notification" => m_merge!(config_notification),
                 "animations" => m_merge!(animations),
                 "blur" => m_merge!(blur),
@@ -948,6 +950,31 @@ mod tests {
         Config::parse_mem(text)
             .map_err(miette::Report::new)
             .unwrap()
+    }
+
+    #[test]
+    fn parse_notice() {
+        let config = Config::parse_mem(
+            r#"
+            notice {
+                badge-size 24
+                offset 60
+                max-visible 5
+                dwell-ms 1500
+                no-sound
+                sound-command "paplay"
+            }
+            "#,
+        )
+        .unwrap();
+        let n = &config.notice;
+        assert_eq!((n.badge_size, n.offset, n.max_visible), (24., 60., 5));
+        assert_eq!(n.dwell_ms, 1500);
+        assert!(n.no_sound && !n.off);
+        assert_eq!(n.sound_command, "paplay");
+        assert_eq!(n.low_expire_secs, 600);
+
+        assert!(Config::parse_mem("notice { badge-size 2; }").is_err());
     }
 
     #[test]
@@ -1801,6 +1828,18 @@ mod tests {
                 skip_at_startup: true,
                 hide_not_bound: false,
                 text_size: 14,
+            },
+            notice: Notice {
+                off: false,
+                badge_size: 16.0,
+                offset: 40.0,
+                max_visible: 3,
+                dwell_ms: 2000,
+                low_expire_secs: 600,
+                no_sound: false,
+                sound_command: "pw-play",
+                sound_urgent: "/usr/share/sounds/freedesktop/stereo/dialog-warning.oga",
+                sound_normal: "/usr/share/sounds/freedesktop/stereo/message.oga",
             },
             config_notification: ConfigNotification {
                 disable_failed: false,

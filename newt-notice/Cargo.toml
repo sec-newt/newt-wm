@@ -1,0 +1,17 @@
+[package]
+name = "newt-notice"
+description = "Raises newt-wm attention badges for notifications and urgent windows"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+futures-lite = "2.6"
+niri-ipc = { path = "../niri-ipc" }
+serde.workspace = true
+toml = "1.1"
+# The same D-Bus crate the compositor already builds, on the async-io executor.
+zbus = { version = "5.13.2", default-features = false, features = ["async-io"] }
