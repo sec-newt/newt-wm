@@ -152,11 +152,16 @@ impl State {
             self.niri.exit_confirm_dialog.is_open() && should_hide_exit_confirm_dialog(&event);
 
         let mut consumed_by_a11y = false;
+        // Set by keys that must leave the overlays open: modifiers, and zoom binds, so the
+        // overlays can be zoomed in on to read them.
+        let mut keeps_overlays = false;
         use InputEvent::*;
         match event {
             DeviceAdded { device } => self.on_device_added(device),
             DeviceRemoved { device } => self.on_device_removed(device),
-            Keyboard { event } => self.on_keyboard::<I>(event, &mut consumed_by_a11y),
+            Keyboard { event } => {
+                self.on_keyboard::<I>(event, &mut consumed_by_a11y, &mut keeps_overlays)
+            }
             PointerMotion { event } => self.on_pointer_motion::<I>(event),
             PointerMotionAbsolute { event } => self.on_pointer_motion_absolute::<I>(event),
             PointerButton { event } => self.on_pointer_button::<I>(event),
@@ -184,7 +189,7 @@ impl State {
 
         // Don't hide overlays if consumed by a11y, so that you can use the screen reader
         // navigation keys.
-        if consumed_by_a11y {
+        if consumed_by_a11y || keeps_overlays {
             return;
         }
 
@@ -370,6 +375,7 @@ impl State {
         &mut self,
         event: I::KeyboardKeyEvent,
         consumed_by_a11y: &mut bool,
+        keeps_overlays: &mut bool,
     ) {
         let mod_key = self.backend.mod_key(&self.niri.config.borrow());
 
@@ -471,6 +477,12 @@ impl State {
                     }
                 }
 
+                // A modifier alone (e.g. Super, to start Mod+scroll zoom) must not close the
+                // hotkey overlay or the exit dialog.
+                if pressed && keeps_overlays_open(modified, raw) {
+                    *keeps_overlays = true;
+                }
+
                 if this.niri.exit_confirm_dialog.is_open() && pressed {
                     if raw == Some(Keysym::Return) {
                         info!("quitting after confirming exit dialog");
@@ -560,6 +572,11 @@ impl State {
 
         if !pressed {
             return;
+        }
+
+        // Zooming must not close the overlay you are zooming in on to read.
+        if is_zoom_action(&bind.action) {
+            *keeps_overlays = true;
         }
 
         self.handle_bind(bind.clone());
@@ -4983,12 +5000,27 @@ fn should_activate_monitors<I: InputBackend>(event: &InputEvent<I>) -> bool {
     }
 }
 
+/// Whether a key is a modifier (Shift, Ctrl, Alt, Super, Caps Lock, ...), which on its own
+/// leaves the hotkey overlay and the exit dialog open.
+fn keeps_overlays_open(modified: Keysym, raw: Option<Keysym>) -> bool {
+    modified.is_modifier_key() || raw.is_some_and(|raw| raw.is_modifier_key())
+}
+
+/// Zoom actions run without closing the hotkey overlay, so it can be zoomed in on.
+fn is_zoom_action(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::ZoomIn | Action::ZoomOut | Action::ZoomReset | Action::SetZoom(_)
+    )
+}
+
+// Scrolling (PointerAxis) doesn't hide the overlays, so that Mod+scroll zoom works while they
+// are open. Key presses are filtered further in on_keyboard().
 fn should_hide_hotkey_overlay<I: InputBackend>(event: &InputEvent<I>) -> bool {
     match event {
         InputEvent::Keyboard { event } if event.state() == KeyState::Pressed => true,
         InputEvent::PointerButton { event } if event.state() == ButtonState::Pressed => true,
-        InputEvent::PointerAxis { .. }
-        | InputEvent::GestureSwipeBegin { .. }
+        InputEvent::GestureSwipeBegin { .. }
         | InputEvent::GesturePinchBegin { .. }
         | InputEvent::TouchDown { .. }
         | InputEvent::TouchMotion { .. }
@@ -5002,8 +5034,7 @@ fn should_hide_exit_confirm_dialog<I: InputBackend>(event: &InputEvent<I>) -> bo
     match event {
         InputEvent::Keyboard { event } if event.state() == KeyState::Pressed => true,
         InputEvent::PointerButton { event } if event.state() == ButtonState::Pressed => true,
-        InputEvent::PointerAxis { .. }
-        | InputEvent::GestureSwipeBegin { .. }
+        InputEvent::GestureSwipeBegin { .. }
         | InputEvent::GesturePinchBegin { .. }
         | InputEvent::TouchDown { .. }
         | InputEvent::TouchMotion { .. }
