@@ -381,6 +381,7 @@ pub enum Action {
     },
     FocusHighlightClear,
     ToggleFocusHighlight,
+    TogglePointerTrail,
     ToggleInvert,
     #[knuffel(skip)]
     NoticeAdd(Box<NoticeRequest>),
@@ -772,6 +773,7 @@ impl From<niri_ipc::Action> for Action {
             },
             niri_ipc::Action::FocusHighlightClear {} => Self::FocusHighlightClear,
             niri_ipc::Action::ToggleFocusHighlight {} => Self::ToggleFocusHighlight,
+            niri_ipc::Action::TogglePointerTrail {} => Self::TogglePointerTrail,
             niri_ipc::Action::ToggleInvert {} => Self::ToggleInvert,
             niri_ipc::Action::NoticeAdd {
                 app,

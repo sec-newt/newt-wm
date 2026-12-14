@@ -158,6 +158,7 @@ use crate::render_helpers::debug::push_opaque_regions;
 use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenData, OffscreenRenderElement};
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
+use crate::render_helpers::shader_element::ShaderRenderElement;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
 use crate::render_helpers::surface::push_elements_from_surface_tree;
 use crate::render_helpers::texture::TextureBuffer;
@@ -178,6 +179,7 @@ use crate::ui::hotkey_overlay::HotkeyOverlay;
 use crate::ui::locate_pointer::LocatePointer;
 use crate::ui::mru::{MruCloseRequest, WindowMruUi, WindowMruUiRenderElement};
 use crate::ui::notice_strip::NoticeStrip;
+use crate::ui::pointer_trail::PointerTrail;
 use crate::ui::screen_transition::{self, ScreenTransition};
 use crate::ui::screenshot_ui::{OutputScreenshot, ScreenshotUi, ScreenshotUiRenderElement};
 use crate::utils::scale::{closest_representable_scale, guess_monitor_scale};
@@ -418,6 +420,7 @@ pub struct Niri {
     pub notice_timer: Option<(RegistrationToken, Duration)>,
     pub exit_confirm_dialog: ExitConfirmDialog,
     pub locate_pointer: LocatePointer,
+    pub pointer_trail: PointerTrail,
     /// Outline around the focused control, as reported by `newt-caret`.
     pub focus_highlight: FocusHighlight,
 
@@ -2736,6 +2739,7 @@ impl Niri {
             notice_timer: None,
             exit_confirm_dialog,
             locate_pointer: LocatePointer::new(),
+            pointer_trail: PointerTrail::new(),
             focus_highlight: FocusHighlight::new(),
 
             window_mru_ui,
@@ -3184,6 +3188,25 @@ impl Niri {
     }
 
     /// Global location of the cursor that is currently drawn (tablet cursor or pointer).
+    /// Records the pointer for its trail. The trail stays off while animations are off and while
+    /// the pointer is hidden.
+    fn sample_pointer_trail(&mut self) {
+        let (config, animations_off) = {
+            let config = self.config.borrow();
+            (config.pointer_trail, config.animations.off)
+        };
+        if animations_off
+            || self.clock.should_complete_instantly()
+            || !self.pointer_visibility.is_visible()
+        {
+            self.pointer_trail.clear();
+            return;
+        }
+        let pos = self.cursor_location();
+        let now = self.clock.now_unadjusted();
+        self.pointer_trail.sample(pos, now, &config);
+    }
+
     fn cursor_location(&self) -> Point<f64, Logical> {
         self.tablet_cursor_location
             .unwrap_or_else(|| self.seat.get_pointer().unwrap().current_location())
@@ -4341,6 +4364,7 @@ impl Niri {
         self.config_error_notification.advance_animations();
         self.exit_confirm_dialog.advance_animations();
         self.locate_pointer.advance_animations();
+        self.sample_pointer_trail();
         self.screenshot_ui.advance_animations();
         self.window_mru_ui.advance_animations();
 
@@ -4693,6 +4717,28 @@ impl Niri {
             // Attention badges just under it, on screen only.
             if ctx.target == RenderTarget::Output && ctx.display_aids && !self.notices.is_empty() {
                 self.render_notice_strip(ctx.renderer, output, &mut |elem| push(elem.into()));
+            }
+        }
+
+        // Just under those, the pointer trail, on the live display only.
+        if include_pointer
+            && ctx.target == RenderTarget::Output
+            && ctx.display_aids
+            && self.pointer_visibility.is_visible()
+            && self.pointer_trail.are_animations_ongoing()
+        {
+            let output_geo = self.global_space.output_geometry(output).unwrap().to_f64();
+            let config = self.config.borrow().pointer_trail;
+            if let Some(elem) = self.pointer_trail.render(
+                ctx.renderer,
+                self.cursor_location(),
+                output_geo.loc,
+                output_geo.size,
+                self.clock.now_unadjusted(),
+                output_scale.x,
+                &config,
+            ) {
+                push(elem.into());
             }
         }
 
@@ -5108,6 +5154,7 @@ impl Niri {
                 self.config_error_notification.are_animations_ongoing();
             state.unfinished_animations_remain |= self.exit_confirm_dialog.are_animations_ongoing();
             state.unfinished_animations_remain |= self.locate_pointer.are_animations_ongoing();
+            state.unfinished_animations_remain |= self.pointer_trail.are_animations_ongoing();
             state.unfinished_animations_remain |= self.screenshot_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= self.window_mru_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= state.screen_transition.is_some();
@@ -7043,6 +7090,7 @@ niri_render_elements! {
         >>>,
         Pointer = PointerRenderElements<R>,
         LocatePointer = BorderRenderElement,
+        PointerTrail = ShaderRenderElement,
         Wayland = WaylandSurfaceRenderElement<R>,
         SolidColor = SolidColorRenderElement,
         ScreenshotUi = ScreenshotUiRenderElement,

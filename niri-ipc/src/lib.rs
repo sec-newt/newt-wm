@@ -978,6 +978,8 @@ pub enum Action {
     FocusHighlightClear {},
     /// Turn the focus highlight off or back on.
     ToggleFocusHighlight {},
+    /// Turn the pointer trail off or back on.
+    TogglePointerTrail {},
     /// Toggle inverting the colors of the whole screen.
     ToggleInvert {},
     /// Add an attention badge under the pointer (Newt Notice).

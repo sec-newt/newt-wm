@@ -38,6 +38,7 @@
 * [Gestures](./Configuration:-Gestures.md)
 * [Zoom](./Configuration:-Zoom.md)
 * [Focus Highlight](./Configuration:-Focus-Highlight.md)
+* [Pointer Trail](./Configuration:-Pointer-Trail.md)
 * [Screen Filter](./Configuration:-Screen-Filter.md)
 * [Recent Windows](./Configuration:-Recent-Windows.md)
 * [Minimize](./Configuration:-Minimize.md)
