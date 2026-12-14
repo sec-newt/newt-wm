@@ -25,6 +25,7 @@
 * [Introduction](./Configuration:-Introduction.md)
 * [Input](./Configuration:-Input.md)
 * [Outputs](./Configuration:-Outputs.md)
+* [Output Hotplug](./Configuration:-Output-Hotplug.md)
 * [Key Bindings](./Configuration:-Key-Bindings.md)
 * [Modes](./Configuration:-Modes.md)
 * [Switch Events](./Configuration:-Switch-Events.md)
