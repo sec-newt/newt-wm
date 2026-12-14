@@ -640,6 +640,7 @@ fn action_name(action: &Action) -> String {
         Action::SetZoom(level) => format!("Set Zoom to {}", level.0),
         Action::ZoomToWindow => String::from("Zoom to the Window"),
         Action::LocatePointer => String::from("Find the Pointer"),
+        Action::TogglePointerTrail => String::from("Toggle Pointer Trail"),
         Action::Screenshot(_, _) => String::from("Take a Screenshot"),
         Action::Spawn(args) => format!(
             "Spawn <span face='monospace' bgcolor='#000000'>{}</span>",

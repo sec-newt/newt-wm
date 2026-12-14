@@ -63,6 +63,14 @@ focus-highlight {
     width 4
 }
 
+// A glowing trail behind the pointer: cyan at the pointer into magenta. Styles: "comet",
+// "ribbon", "light-cycle". A11Y mode L toggles it.
+pointer-trail {
+    style "comet"
+    color "#00f0ff"
+    tail-color "#ff2bd6"
+}
+
 // ---------------------------------------------------------------------------------------------
 // CRT screen effect. Off at start; A11Y mode T cycles flat, curved, off (as in Hyprland).
 // Screenshots and screencasts never include it. The values are the defaults, written out to tune.
@@ -318,6 +326,8 @@ mode "a11y" {
         A { spawn "newt-speak" "toggle-focus"; }
         // Turn the outline around the focused control off or back on.
         H { toggle-focus-highlight; }
+        // Turn the pointer trail off or back on.
+        L { toggle-pointer-trail; }
     }
 }
 
