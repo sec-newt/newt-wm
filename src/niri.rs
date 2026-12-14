@@ -3195,16 +3195,23 @@ impl Niri {
             let config = self.config.borrow();
             (config.pointer_trail, config.animations.off)
         };
-        if animations_off
-            || self.clock.should_complete_instantly()
-            || !self.pointer_visibility.is_visible()
-        {
+        if animations_off || self.clock.should_complete_instantly() || !self.pointer_drawn() {
             self.pointer_trail.clear();
             return;
         }
         let pos = self.cursor_location();
         let now = self.clock.now_unadjusted();
         self.pointer_trail.sample(pos, now, &config);
+    }
+
+    /// Whether a pointer is drawn at all: neither hidden by newt-wm nor by a client setting a
+    /// hidden cursor image.
+    fn pointer_drawn(&self) -> bool {
+        self.pointer_visibility.is_visible()
+            && !matches!(
+                self.cursor_manager.cursor_image(),
+                CursorImageStatus::Hidden
+            )
     }
 
     fn cursor_location(&self) -> Point<f64, Logical> {
@@ -4724,7 +4731,7 @@ impl Niri {
         if include_pointer
             && ctx.target == RenderTarget::Output
             && ctx.display_aids
-            && self.pointer_visibility.is_visible()
+            && self.pointer_drawn()
             && self.pointer_trail.are_animations_ongoing()
         {
             let output_geo = self.global_space.output_geometry(output).unwrap().to_f64();

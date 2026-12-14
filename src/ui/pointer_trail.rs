@@ -29,6 +29,18 @@ const TURN: f64 = 18.;
 struct TrailPoint {
     pos: Point<f64, Logical>,
     at: Duration,
+    /// A light-cycle turn; thinning keeps these so the wall stays square.
+    corner: bool,
+}
+
+impl TrailPoint {
+    fn new(pos: Point<f64, Logical>, at: Duration) -> Self {
+        Self {
+            pos,
+            at,
+            corner: false,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -40,6 +52,9 @@ pub struct PointerTrail {
     style: Option<PointerTrailStyle>,
     /// Light cycle: whether the wall's current run is horizontal.
     horizontal: bool,
+    /// Where the pointer was at the last sample. Kept apart from `points`, which expire and
+    /// (for the light cycle) hold projected positions, so a still pointer never counts as moving.
+    last_pos: Option<Point<f64, Logical>>,
 }
 
 impl PointerTrail {
@@ -59,6 +74,8 @@ impl PointerTrail {
     /// Records where the pointer is at `now` (global logical coordinates) and drops points that
     /// are gone.
     pub fn sample(&mut self, pos: Point<f64, Logical>, now: Duration, config: &Config) {
+        let moved = self.last_pos != Some(pos);
+        self.last_pos = Some(pos);
         if config.off || self.disabled {
             self.clear();
             return;
@@ -68,12 +85,11 @@ impl PointerTrail {
             self.style = Some(config.style);
         }
 
-        let moved = self.points.back().is_none_or(|last| last.pos != pos);
         if moved {
             if config.style == PointerTrailStyle::LightCycle {
                 self.sample_light_cycle(pos, now);
             } else {
-                self.points.push_back(TrailPoint { pos, at: now });
+                self.points.push_back(TrailPoint::new(pos, now));
             }
         }
         while self.points.len() > MAX_KEPT {
@@ -92,27 +108,26 @@ impl PointerTrail {
         }
     }
 
-    /// The light cycle keeps its corners plus one head point that slides along the current run.
+    /// The light cycle records each sample projected onto the current run, so every segment is
+    /// horizontal or vertical. When the pointer strays more than [`TURN`] from the run, that
+    /// point becomes a corner and the next run goes the other way.
     fn sample_light_cycle(&mut self, pos: Point<f64, Logical>, now: Duration) {
-        let Some(head) = self.points.back_mut() else {
-            self.points.push_back(TrailPoint { pos, at: now });
-            self.points.push_back(TrailPoint { pos, at: now });
+        let Some(head) = self.points.back().map(|p| p.pos) else {
+            self.points.push_back(TrailPoint::new(pos, now));
             self.horizontal = true;
             return;
         };
-        let (along, across) = if self.horizontal {
-            (&mut head.pos.x, pos.y - head.pos.y)
+        let (projected, across) = if self.horizontal {
+            (Point::from((pos.x, head.y)), pos.y - head.y)
         } else {
-            (&mut head.pos.y, pos.x - head.pos.x)
+            (Point::from((head.x, pos.y)), pos.x - head.x)
         };
-        *along = if self.horizontal { pos.x } else { pos.y };
-        head.at = now;
+        let mut point = TrailPoint::new(projected, now);
         if across.abs() > TURN {
-            // The head becomes a corner and a new head starts the perpendicular run.
-            let corner = *head;
-            self.points.push_back(corner);
+            point.corner = true;
             self.horizontal = !self.horizontal;
         }
+        self.points.push_back(point);
     }
 
     /// Trail points relative to `origin`, each with its life (1 at the pointer, 0 when gone),
@@ -133,11 +148,11 @@ impl PointerTrail {
             .iter()
             .map(|p| {
                 let age = now.saturating_sub(p.at).as_secs_f64();
-                (p.pos - origin, (1. - age / life).clamp(0., 1.))
+                ((p.pos - origin, (1. - age / life).clamp(0., 1.)), p.corner)
             })
             .collect();
         if self.points.back().is_some_and(|p| p.pos != pointer) {
-            path.push((pointer - origin, 1.));
+            path.push(((pointer - origin, 1.), false));
         }
         thin(path, MAX_POINTS)
     }
@@ -228,15 +243,40 @@ impl PointerTrail {
     }
 }
 
-/// Keeps at most `max` points, evenly spread, always keeping the first and the last.
-fn thin<T: Copy>(path: Vec<T>, max: usize) -> Vec<T> {
+/// Keeps at most `max` points: the first, the last and the marked ones (light-cycle corners),
+/// then others evenly spread. Dropping points between two corners keeps a run straight.
+fn thin<T: Copy>(path: Vec<(T, bool)>, max: usize) -> Vec<T> {
     let n = path.len();
     if n <= max {
-        return path;
+        return path.into_iter().map(|(p, _)| p).collect();
     }
-    (0..max)
-        .map(|i| path[(i * (n - 1) + (max - 1) / 2) / (max - 1)])
-        .collect()
+    let must = |i: usize| i == 0 || i == n - 1 || path[i].1;
+    let required = (0..n).filter(|&i| must(i)).count();
+    if required >= max {
+        // More turns than fit: keep the newest part of the trail whole. Skipping a corner
+        // would cut a diagonal.
+        return path[n - max..].iter().map(|(p, _)| *p).collect();
+    }
+    let others: Vec<_> = (0..n).filter(|&i| !must(i)).collect();
+    let mut keep: Vec<_> = (0..n).filter(|&i| must(i)).collect();
+    keep.extend(even(&others, max - required));
+    keep.sort_unstable();
+    keep.into_iter().map(|i| path[i].0).collect()
+}
+
+/// `count` items of `v`, evenly spread, including both ends when `count >= 2`.
+fn even(v: &[usize], count: usize) -> Vec<usize> {
+    let n = v.len();
+    if count >= n {
+        return v.to_vec();
+    }
+    match count {
+        0 => Vec::new(),
+        1 => vec![v[n / 2]],
+        _ => (0..count)
+            .map(|i| v[(i * (n - 1) + (count - 1) / 2) / (count - 1)])
+            .collect(),
+    }
 }
 
 #[cfg(test)]
@@ -332,12 +372,70 @@ mod tests {
         for w in pts.windows(2) {
             assert!(w[0].x == w[1].x || w[0].y == w[1].y, "diagonal: {w:?}");
         }
-        // A straight run keeps only its corner and the head.
+        // Thinned for the shader, the wall still has no diagonal.
         let mut t = PointerTrail::new();
-        for i in 0..50 {
-            t.sample(pt(i as f64 * 5., 0.), ms(i * 4), &config);
+        for i in 0..200u64 {
+            let v = i as f64 * 7.;
+            t.sample(pt(v, v), ms(i), &config);
         }
-        assert_eq!(t.points.len(), 2);
+        let path = t.path(pt(1393., 1393.), pt(0., 0.), ms(200), &config);
+        assert!(path.len() <= MAX_POINTS);
+        for w in path.windows(2) {
+            let (a, b) = (w[0].0, w[1].0);
+            assert!(
+                a.x == b.x || a.y == b.y,
+                "diagonal after thinning: {a:?} {b:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn light_cycle_stops_when_the_pointer_stops() {
+        let config = Config {
+            style: PointerTrailStyle::LightCycle,
+            ..Config::default()
+        };
+        let mut t = PointerTrail::new();
+        t.sample(pt(0., 0.), ms(0), &config);
+        // Off the run, but not far enough to turn: the head is projected to (100, 0).
+        t.sample(pt(100., 10.), ms(16), &config);
+        for i in 2..100 {
+            t.sample(pt(100., 10.), ms(i * 16), &config);
+        }
+        assert!(!t.are_animations_ongoing());
+    }
+
+    #[test]
+    fn light_cycle_straight_run_fades_from_its_start() {
+        let config = Config {
+            style: PointerTrailStyle::LightCycle,
+            ..Config::default()
+        };
+        let mut t = PointerTrail::new();
+        // Two seconds along x at 10 px per 16 ms; the trail lasts 600 ms.
+        for i in 0..125u64 {
+            t.sample(pt(i as f64 * 10., 0.), ms(i * 16), &config);
+        }
+        let path = t.path(pt(1240., 0.), pt(0., 0.), ms(124 * 16), &config);
+        // Only about the last 600 ms of the run is left (plus the one fading point).
+        let start = path[0].0.x;
+        assert!(
+            start >= 1240. - 600. / 16. * 10. - 20.,
+            "run starts at {start}"
+        );
+    }
+
+    #[test]
+    fn expired_trail_stays_quiet_at_a_still_pointer() {
+        let config = Config::default();
+        let mut t = PointerTrail::new();
+        t.sample(pt(0., 0.), ms(0), &config);
+        t.sample(pt(10., 0.), ms(16), &config);
+        t.sample(pt(10., 0.), ms(1000), &config);
+        assert!(!t.are_animations_ongoing());
+        // A later tick (from some other redraw) at the same spot starts nothing.
+        t.sample(pt(10., 0.), ms(2000), &config);
+        assert!(!t.are_animations_ongoing());
     }
 
     #[test]
@@ -352,13 +450,17 @@ mod tests {
     }
 
     #[test]
-    fn thin_keeps_ends() {
-        let v: Vec<u32> = (0..100).collect();
+    fn thin_keeps_ends_and_corners() {
+        let v: Vec<(u32, bool)> = (0..100).map(|i| (i, i == 37 || i == 61)).collect();
         let t = thin(v, MAX_POINTS);
         assert_eq!(t.len(), MAX_POINTS);
         assert_eq!(t[0], 0);
         assert_eq!(*t.last().unwrap(), 99);
+        assert!(t.contains(&37) && t.contains(&61));
         assert!(t.windows(2).all(|w| w[0] < w[1]));
-        assert_eq!(thin(vec![1, 2, 3], MAX_POINTS), vec![1, 2, 3]);
+        assert_eq!(
+            thin(vec![(1, false), (2, false), (3, false)], MAX_POINTS),
+            vec![1, 2, 3]
+        );
     }
 }

@@ -76,39 +76,44 @@ const H: i32 = 60;
 /// Draws a trail from (20, 30) to the pointer at (180, 30), recorded over 160 ms, and returns
 /// the row at y = 30 as RGBA.
 fn render_trail(style: PointerTrailStyle) -> Vec<[u8; 4]> {
-    let mut f = Fixture::new();
-    f.niri_state().backend.headless().add_renderer().unwrap();
-
     let config = TrailConfig {
         style,
         ..TrailConfig::default()
     };
+    let samples: Vec<_> = (0..=16u64)
+        .map(|i| (20. + i as f64 * 10., i * 10))
+        .collect();
+    render_samples(&config, &samples, 160)
+}
+
+/// Draws a trail through `samples` (x at y = 30, and the time in ms) seen at `now_ms`, with the
+/// pointer at the last sample, and returns the row at y = 30 as RGBA.
+fn render_samples(config: &TrailConfig, samples: &[(f64, u64)], now_ms: u64) -> Vec<[u8; 4]> {
+    let mut f = Fixture::new();
+    f.niri_state().backend.headless().add_renderer().unwrap();
+
     let mut trail = PointerTrail::new();
-    for i in 0..=16u64 {
-        let x = 20. + i as f64 * 10.;
-        trail.sample(
-            Point::from((x, 30.)),
-            Duration::from_millis(i * 10),
-            &config,
-        );
+    for &(x, at) in samples {
+        trail.sample(Point::from((x, 30.)), Duration::from_millis(at), config);
     }
-    let now = Duration::from_millis(160);
+    let pointer = Point::from((samples.last().unwrap().0, 30.));
+    let now = Duration::from_millis(now_ms);
 
     f.niri_state()
         .backend
         .headless()
         .with_primary_renderer(|renderer| {
-            let elem = trail
-                .render(
-                    renderer,
-                    Point::from((180., 30.)),
-                    Point::from((0., 0.)),
-                    Size::from((W as f64, H as f64)),
-                    now,
-                    1.,
-                    &config,
-                )
-                .expect("the trail should draw");
+            let Some(elem) = trail.render(
+                renderer,
+                pointer,
+                Point::from((0., 0.)),
+                Size::from((W as f64, H as f64)),
+                now,
+                1.,
+                config,
+            ) else {
+                return vec![[0; 4]; W as usize];
+            };
             let pixels = render_to_vec(
                 renderer,
                 Size::from((W, H)),
@@ -125,6 +130,31 @@ fn render_trail(style: PointerTrailStyle) -> Vec<[u8; 4]> {
                 .collect()
         })
         .unwrap()
+}
+
+#[test]
+fn doubling_back_keeps_the_new_stroke_bright() {
+    let config = TrailConfig {
+        style: PointerTrailStyle::Ribbon,
+        ..TrailConfig::default()
+    };
+    // Right to 180, then back over the same line to 100, much later.
+    let row = render_samples(&config, &[(20., 0), (180., 100), (100., 400)], 400);
+    // At x = 140 the old stroke has 35% of its life left and the new one 70%: the new one
+    // must win (about 178 alpha, not 89).
+    assert!(row[140][3] > 150, "{:?}", row[140]);
+}
+
+#[test]
+fn transparent_colors_draw_nothing() {
+    let clear = niri_config::Color::from_rgba8_unpremul(0, 240, 255, 0);
+    let config = TrailConfig {
+        color: clear,
+        tail_color: clear,
+        ..TrailConfig::default()
+    };
+    let row = render_samples(&config, &[(20., 0), (180., 100)], 100);
+    assert!(row.iter().all(|p| p[3] == 0), "{:?}", row[170]);
 }
 
 #[test]

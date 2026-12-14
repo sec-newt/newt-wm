@@ -27,24 +27,39 @@ float half_width(float life) {
     return 0.25 * width;
 }
 
-// Signed distance to the stroke from a to b, and the life at the closest point.
-void segment(vec4 a, vec4 b, vec2 p, inout float best, inout float best_life) {
+// Color (premultiplied) of the stroke from a to b at p.
+vec4 segment(vec4 a, vec4 b, vec2 p) {
     vec2 pa = p - a.xy;
     vec2 ba = b.xy - a.xy;
     float h = clamp(dot(pa, ba) / max(dot(ba, ba), 0.0001), 0.0, 1.0);
-    float life = mix(a.z, b.z, h);
-    float d = length(pa - ba * h) - half_width(life);
-    if (d < best) {
-        best = d;
-        best_life = life;
+    float life = clamp(mix(a.z, b.z, h), 0.0, 1.0);
+    float hw = half_width(life);
+    float from_center = length(pa - ba * h);
+    float d = from_center - hw;
+
+    // Anti-aliased core, then a soft glow around it.
+    float core = clamp(0.5 - d * niri_scale, 0.0, 1.0);
+    float sigma = max(width * 0.6, 1.0);
+    float outside = max(d, 0.0);
+    float glow = 0.45 * exp(-(outside * outside) / (2.0 * sigma * sigma));
+    vec4 tint = mix(tail_color, head_color, life);
+    float alpha = max(core, glow) * life * tint.a;
+
+    vec3 rgb = tint.rgb;
+    if (style > 1.5) {
+        // Light cycle: a white-hot line down the middle of the wall.
+        float hot = clamp((hw * 0.4 - from_center) * niri_scale + 0.5, 0.0, 1.0);
+        rgb = mix(rgb, vec3(0.9, 0.97, 1.0), hot * 0.9);
     }
+    return vec4(rgb * alpha, alpha);
 }
 
 void main() {
     vec2 p = niri_v_coords * area_size;
 
-    float best = 1.0e9;
-    float best_life = 0.0;
+    // Where segments overlap (the pointer doubling back), the most opaque one wins, so an
+    // older, fainter segment never hides a newer one.
+    vec4 color = vec4(0.0);
     vec4 prev = vec4(0.0);
     float idx = 0.0;
     for (int m = 0; m < 8; m++) {
@@ -53,30 +68,17 @@ void main() {
             if (idx >= count)
                 break;
             vec4 cur = c == 0 ? q[0] : (c == 1 ? q[1] : (c == 2 ? q[2] : q[3]));
-            if (idx > 0.0)
-                segment(prev, cur, p, best, best_life);
+            if (idx > 0.0) {
+                vec4 s = segment(prev, cur, p);
+                if (s.a > color.a)
+                    color = s;
+            }
             prev = cur;
             idx += 1.0;
         }
     }
 
-    float life = clamp(best_life, 0.0, 1.0);
-    // Anti-aliased core, then a soft glow around it.
-    float core = clamp(0.5 - best * niri_scale, 0.0, 1.0);
-    float sigma = max(width * 0.6, 1.0);
-    float outside = max(best, 0.0);
-    float glow = 0.45 * exp(-(outside * outside) / (2.0 * sigma * sigma));
-    float a = max(core, glow) * life;
-
-    vec3 rgb = mix(tail_color.rgb, head_color.rgb, life);
-    if (style > 1.5) {
-        // Light cycle: a white-hot line down the middle of the wall.
-        float from_center = best + half_width(life);
-        float hot = clamp((half_width(life) * 0.4 - from_center) * niri_scale + 0.5, 0.0, 1.0);
-        rgb = mix(rgb, vec3(0.9, 0.97, 1.0), hot * 0.9);
-    }
-
-    vec4 color = vec4(rgb * a, a) * niri_alpha;
+    color = color * niri_alpha;
 
 #if defined(DEBUG_FLAGS)
     if (niri_tint == 1.0)
