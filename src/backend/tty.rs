@@ -156,6 +156,9 @@ pub struct OutputDevice {
 pub struct CrtcInfo {
     id: OutputId,
     name: OutputName,
+    // Make/model/serial as the monitor reported it, before any duplicate-name unnaming. Used to
+    // recognize the same monitor when it reconnects within the hotplug grace period.
+    identity: String,
 }
 
 impl OutputDevice {
@@ -1013,19 +1016,18 @@ impl Tty {
                             continue;
                         }
                         Reconnect::Replace { old_crtc } => removed.push(old_crtc),
-                        Reconnect::New => {
-                            // A different monitor took a CRTC that is still waiting out its grace
-                            // period: remove the old output now.
-                            if let Some(token) = device.pending_disconnects.take(crtc) {
-                                niri.event_loop.remove(token);
-                                removed.push(crtc);
-                            }
-                        }
+                        Reconnect::New => (),
+                    }
+
+                    // Another monitor still parked on the CRTC this one got: remove its output now.
+                    if let Some(token) = device.pending_disconnects.take(crtc) {
+                        niri.event_loop.remove(token);
+                        removed.push(crtc);
                     }
 
                     // Assign an id to this crtc.
                     let id = OutputId::next();
-                    added.push((crtc, CrtcInfo { id, name }));
+                    added.push((crtc, CrtcInfo { id, name, identity }));
                 }
                 DrmScanEvent::Disconnected {
                     connector,
@@ -1037,7 +1039,7 @@ impl Tty {
                     let identity = device
                         .known_crtcs
                         .get(&crtc)
-                        .map(|info| info.name.format_make_model_serial_or_connector());
+                        .map(|info| info.identity.clone());
                     if let (true, Some(identity)) = (
                         grace_ms > 0 && device.surfaces.contains_key(&crtc),
                         identity,

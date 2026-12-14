@@ -153,6 +153,23 @@ mod tests {
     }
 
     #[test]
+    fn replace_onto_crtc_held_by_another_parked_monitor() {
+        // Monitor A was on CRTC 1, monitor B on CRTC 2; both flapped and are parked.
+        let mut p = P::default();
+        p.park(1, 10, "A".into(), "tA");
+        p.park(2, 11, "B".into(), "tB");
+
+        // A comes back but gets CRTC 2.
+        let (what, token) = p.reconnect(2, 10, "A");
+        assert_eq!(what, Reconnect::Replace { old_crtc: 1 });
+        assert_eq!(token, Some("tA"));
+
+        // The caller must then release B's claim on CRTC 2, or A stays hidden until B's timer.
+        assert_eq!(p.take(2), Some("tB"));
+        assert!(p.is_empty());
+    }
+
+    #[test]
     fn different_monitor_on_same_connector_is_new() {
         let mut p = P::default();
         p.park(1, 10, "Dell U2720Q ABC".into(), "t1");
