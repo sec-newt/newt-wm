@@ -116,3 +116,36 @@ fn exit_dialog_survives_modifiers_and_scroll() {
     tap(&mut f, evdev::Q);
     assert!(!f.niri().exit_confirm_dialog.is_open());
 }
+
+#[test]
+fn overlay_kept_open_follows_a_mode_ending() {
+    let config = Config::parse_mem(
+        r##"
+binds {
+    Super+Q { close-window; }
+}
+
+mode "zoom" {
+    binds {
+        Equal { zoom-in; }
+    }
+}
+"##,
+    )
+    .unwrap();
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (1920, 1080));
+
+    f.niri_state()
+        .do_action(Action::EnterMode(String::from("zoom")), false);
+    open_overlay(&mut f);
+    assert_eq!(f.niri().hotkey_overlay.mode(), Some("zoom"));
+
+    // The one-shot mode's zoom bind keeps the overlay open but ends the mode: the overlay now
+    // lists the general keys, which are the ones that work.
+    tap(&mut f, evdev::EQUAL);
+    assert!(f.niri().active_mode.is_none());
+    assert!(overlay_open(&mut f));
+    assert_eq!(f.niri().hotkey_overlay.mode(), None);
+    assert_eq!(zoom(&mut f), 2.0);
+}

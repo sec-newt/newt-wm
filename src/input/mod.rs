@@ -190,6 +190,16 @@ impl State {
         // Don't hide overlays if consumed by a11y, so that you can use the screen reader
         // navigation keys.
         if consumed_by_a11y || keeps_overlays {
+            // A bind that kept the overlay open may have left or switched a mode: list the keys
+            // that apply now.
+            if self.niri.hotkey_overlay.is_open() {
+                let mode = self.niri.active_mode.as_ref().map(|m| m.name.clone());
+                if self.niri.hotkey_overlay.mode() != mode.as_deref()
+                    && self.niri.hotkey_overlay.show(mode.as_deref())
+                {
+                    self.niri.queue_redraw_all();
+                }
+            }
             return;
         }
 

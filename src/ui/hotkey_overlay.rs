@@ -87,6 +87,11 @@ impl HotkeyOverlay {
         self.is_open
     }
 
+    /// The mode whose keys are shown, if any.
+    pub fn mode(&self) -> Option<&str> {
+        self.mode.as_deref()
+    }
+
     pub fn on_hotkey_config_updated(&mut self, mod_key: ModKey) {
         self.mod_key = mod_key;
         self.buffers.borrow_mut().clear();
@@ -278,6 +283,11 @@ fn collect_actions(config: &Config) -> Vec<&Action> {
         }
     }
 
+    if config.hotkey_overlay.hide_not_bound {
+        // Only keep actions that have been bound, the overlay key itself included.
+        actions.retain(|&action| binds.iter().any(|bind| bind.action == *action))
+    }
+
     actions
 }
 
@@ -407,11 +417,6 @@ fn stock_actions(config: &Config) -> Vec<&Action> {
         if !actions.contains(&action) {
             actions.push(action);
         }
-    }
-
-    if config.hotkey_overlay.hide_not_bound {
-        // Only keep actions that have been bound
-        actions.retain(|&action| binds.iter().any(|bind| bind.action == *action))
     }
 
     actions
@@ -1028,6 +1033,37 @@ mod tests {
     }
 
     #[test]
+    fn a_narrower_plan_with_more_columns_is_found() {
+        // Rows 21 to 40 have long descriptions. Two columns put a long one in each and come out
+        // too wide; three keep them together in the middle column and fit.
+        let mut sizes = vec![((50, 20), (50, 20)); 60];
+        for row in &mut sizes[20..40] {
+            row.1 = (500, 20);
+        }
+        let plan = plan_columns(&sizes, (200, 30), 8, 2, 32, (1000, 1072)).unwrap();
+        assert_eq!(plan.key_widths.len(), 3);
+        assert!(plan.width <= 1000);
+    }
+
+    #[test]
+    fn hide_not_bound_hides_an_unbound_overlay_key() {
+        let config = Config::parse_mem(
+            r#"
+            hotkey-overlay {
+                hide-not-bound
+            }
+            binds {
+                Mod+Q { close-window; }
+            }
+            "#,
+        )
+        .unwrap();
+        let actions = collect_actions(&config);
+        assert!(!actions.contains(&&Action::ShowHotkeyOverlay));
+        assert!(actions.contains(&&Action::CloseWindow));
+    }
+
+    #[test]
     fn too_wide_for_columns_needs_smaller_text() {
         // Two columns would fit the height but not the width.
         assert_eq!(
@@ -1227,19 +1263,17 @@ fn plan_columns(
         let width = max(body_width, title.0) + padding * 2;
         let height = title.1 + padding + body_height + padding * 2;
 
-        if height <= limit.1 {
-            if width <= limit.0 {
-                return Some(ColumnPlan {
-                    rows_per_column: per,
-                    key_widths,
-                    action_widths,
-                    padding,
-                    width,
-                    height,
-                });
-            }
-            // More columns only make it wider.
-            return None;
+        // Too wide is not the end: more columns can group the long descriptions together and
+        // come out narrower.
+        if height <= limit.1 && width <= limit.0 {
+            return Some(ColumnPlan {
+                rows_per_column: per,
+                key_widths,
+                action_widths,
+                padding,
+                width,
+                height,
+            });
         }
     }
     None

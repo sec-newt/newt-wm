@@ -74,8 +74,16 @@ impl ExitConfirmDialog {
     /// Re-renders at the new size if `hotkey-overlay text-size` changed.
     fn refresh_text_size(&self) {
         let text_size = self.config.borrow().hotkey_overlay.text_size;
-        if self.text_size.replace(text_size) != text_size {
-            *self.buffers.borrow_mut() = fallback_buffers(text_size);
+        if self.text_size.get() != text_size {
+            let new = fallback_buffers(text_size);
+            let one = NotNan::new(1.).unwrap();
+            // Keep a prompt that works at the old size rather than lose it: without one, the
+            // dialog can't be shown, and a quit would go ahead unconfirmed.
+            if new[&one].is_none() && self.buffers.borrow()[&one].is_some() {
+                return;
+            }
+            self.text_size.set(text_size);
+            *self.buffers.borrow_mut() = new;
         }
     }
 
