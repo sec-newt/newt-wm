@@ -75,7 +75,11 @@ niri msg action focus-highlight --id 12 --x 40 --y 96 --width 150 --height 34
 niri msg action focus-highlight-clear
 ```
 
+`focus-highlight-clear --id 12` only removes the outline if it belongs to that window.
+Add `--refresh` to `focus-highlight` for a new look at a control already reported: it moves a visible outline but leaves one hidden by the pointer (`keyboard-only`) hidden.
+
 Add `--no-follow` to draw it without panning the zoom.
+Add `--from-geometry` when the rectangle counts from the window's visible edge rather than its surface; GTK 4 apps report it that way, while GTK 3 and Qt include any shadow the app draws around itself.
 
 ### Limits
 
@@ -83,5 +87,6 @@ Add `--no-follow` to draw it without panning the zoom.
 - Open menus and the drop-down lists of combo boxes aren't outlined yet: their items are laid out in a separate popup, and newt-caret can't place them on the window. While focus is in such a menu, the highlight is hidden.
 - In GTK lists and trees (such as a file chooser's sidebar), the whole row is outlined across the list. GTK reports a row's cell a little to the right of its text, so outlining just the cell wouldn't line up.
 - When a window's own focus moves to its main area, some apps report the whole window as focused. The highlight skips anything that covers nearly the whole window.
-- If the app scrolls the focused control without moving focus, the outline stays where the control was until focus moves again.
+- When a window changes size, newt-caret looks at the focused control again and moves the outline with it, as when a dialog grows after it opens. It also looks again a few times in the 2.5 seconds after each focus change, for apps that lay themselves out late. These are a handful of small accessibility calls per focus change, and none while nothing happens.
+- If the app scrolls the focused control without moving focus or resizing the window, the outline stays where the control was until focus moves again.
 - Set `NEWT_CARET_DEBUG=1` when starting `newt-caret` to print each position it sends.
