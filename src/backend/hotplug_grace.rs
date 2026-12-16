@@ -20,7 +20,11 @@ pub enum Reconnect<Crtc> {
     Resume,
     /// The same monitor came back on a different CRTC, or a different monitor took its
     /// connector: remove the parked output on the old CRTC now, then add the new one as usual.
-    Replace { old_crtc: Crtc },
+    Replace {
+        old_crtc: Crtc,
+        /// Whether it is the parked monitor itself (on another CRTC), not a different one.
+        same_monitor: bool,
+    },
     /// Not a monitor we were waiting for.
     New,
 }
@@ -104,7 +108,13 @@ where
         if same_monitor && old_crtc == crtc {
             (Reconnect::Resume, token)
         } else {
-            (Reconnect::Replace { old_crtc }, token)
+            (
+                Reconnect::Replace {
+                    old_crtc,
+                    same_monitor,
+                },
+                token,
+            )
         }
     }
 
@@ -159,7 +169,13 @@ mod tests {
         p.park(1, 10, "Dell U2720Q ABC".into(), "t1");
 
         let (what, token) = p.reconnect(2, 10, "Dell U2720Q ABC");
-        assert_eq!(what, Reconnect::Replace { old_crtc: 1 });
+        assert_eq!(
+            what,
+            Reconnect::Replace {
+                old_crtc: 1,
+                same_monitor: true
+            }
+        );
         assert_eq!(token, Some("t1"));
         assert!(p.is_empty());
     }
@@ -173,7 +189,13 @@ mod tests {
 
         // A comes back but gets CRTC 2.
         let (what, token) = p.reconnect(2, 10, "A");
-        assert_eq!(what, Reconnect::Replace { old_crtc: 1 });
+        assert_eq!(
+            what,
+            Reconnect::Replace {
+                old_crtc: 1,
+                same_monitor: true
+            }
+        );
         assert_eq!(token, Some("tA"));
 
         // The caller must then release B's claim on CRTC 2, or A stays hidden until B's timer.
@@ -188,14 +210,26 @@ mod tests {
 
         // The old monitor's output goes now rather than at the end of its grace period.
         let (what, token) = p.reconnect(1, 10, "LG 27UL850 XYZ");
-        assert_eq!(what, Reconnect::Replace { old_crtc: 1 });
+        assert_eq!(
+            what,
+            Reconnect::Replace {
+                old_crtc: 1,
+                same_monitor: false
+            }
+        );
         assert_eq!(token, Some("t1"));
         assert!(p.is_empty());
 
         // Also when the new monitor gets a different CRTC.
         p.park(1, 10, "Dell U2720Q ABC".into(), "t2");
         let (what, token) = p.reconnect(2, 10, "LG 27UL850 XYZ");
-        assert_eq!(what, Reconnect::Replace { old_crtc: 1 });
+        assert_eq!(
+            what,
+            Reconnect::Replace {
+                old_crtc: 1,
+                same_monitor: false
+            }
+        );
         assert_eq!(token, Some("t2"));
     }
 
@@ -204,8 +238,14 @@ mod tests {
         let mut p = P::default();
         p.park(1, 10, "Dell U2720Q ABC".into(), "t1");
         assert_eq!(p.reconnect(2, 11, "Dell U2720Q ABC").0, Reconnect::New);
-        // The caller then retires the parked entry for the same monitor.
-        assert_eq!(p.take_identity("Dell U2720Q ABC"), Some((1, "t1")));
+        // The caller then retires every parked entry for a monitor with that identity.
+        p.park(3, 12, "Dell U2720Q ABC".into(), "t3");
+        let mut taken = vec![
+            p.take_identity("Dell U2720Q ABC").unwrap(),
+            p.take_identity("Dell U2720Q ABC").unwrap(),
+        ];
+        taken.sort();
+        assert_eq!(taken, vec![(1, "t1"), (3, "t3")]);
         assert!(p.is_empty());
         assert_eq!(p.take_identity("Dell U2720Q ABC"), None);
     }

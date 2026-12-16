@@ -987,6 +987,8 @@ impl Tty {
         let grace_ms = self.config.borrow().output_hotplug.reconnect_grace_ms;
 
         let mut added = Vec::new();
+        // Identities of monitors that didn't come back to their own parked output.
+        let mut arrived_elsewhere = Vec::new();
         let mut removed = Vec::new();
         let mut resumed = Vec::new();
         for event in scan_result {
@@ -1018,8 +1020,16 @@ impl Tty {
                             resumed.push(crtc);
                             continue;
                         }
-                        Reconnect::Replace { old_crtc } => removed.push(old_crtc),
-                        Reconnect::New => (),
+                        Reconnect::Replace {
+                            old_crtc,
+                            same_monitor,
+                        } => {
+                            removed.push(old_crtc);
+                            if !same_monitor {
+                                arrived_elsewhere.push(identity.clone());
+                            }
+                        }
+                        Reconnect::New => arrived_elsewhere.push(identity.clone()),
                     }
 
                     // Another monitor still parked on the CRTC this one got: remove its output now.
@@ -1110,12 +1120,12 @@ impl Tty {
         // A monitor still parked under one connector that shows up on another: retire the
         // parked output now, before names are checked for duplicates below, or the newcomer would
         // lose its make/model/serial (and the config that matches it).
+        // Only for monitors that didn't just reclaim their own parked output, and every parked
+        // entry with the identity: identical monitors without serials share one.
         let mut moved = Vec::new();
-        for (_, info) in &added {
+        for identity in &arrived_elsewhere {
             for (&other, device) in &mut self.devices {
-                if let Some((crtc, token)) =
-                    device.pending_disconnects.take_identity(&info.identity)
-                {
+                while let Some((crtc, token)) = device.pending_disconnects.take_identity(identity) {
                     niri.event_loop.remove(token);
                     moved.push((other, crtc));
                 }
