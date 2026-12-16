@@ -18,8 +18,8 @@ use std::hash::Hash;
 pub enum Reconnect<Crtc> {
     /// The same monitor came back on the same CRTC: keep the existing output, add nothing.
     Resume,
-    /// The same monitor came back, but on a different CRTC: remove the parked output on the old
-    /// CRTC now, then add the new one as usual.
+    /// The same monitor came back on a different CRTC, or a different monitor took its
+    /// connector: remove the parked output on the old CRTC now, then add the new one as usual.
     Replace { old_crtc: Crtc },
     /// Not a monitor we were waiting for.
     New,
@@ -89,18 +89,19 @@ where
         connector: Conn,
         identity: &str,
     ) -> (Reconnect<Crtc>, Option<Token>) {
+        // A connector shows one monitor at a time: whatever arrives on it ends the wait.
         let found = self
             .pending
             .iter()
-            .find(|(_, p)| p.connector == connector && p.identity == identity)
-            .map(|(c, _)| *c);
+            .find(|(_, p)| p.connector == connector)
+            .map(|(c, p)| (*c, p.identity == identity));
 
-        let Some(old_crtc) = found else {
+        let Some((old_crtc, same_monitor)) = found else {
             return (Reconnect::New, None);
         };
 
         let token = self.pending.remove(&old_crtc).map(|p| p.token);
-        if old_crtc == crtc {
+        if same_monitor && old_crtc == crtc {
             (Reconnect::Resume, token)
         } else {
             (Reconnect::Replace { old_crtc }, token)
@@ -170,16 +171,21 @@ mod tests {
     }
 
     #[test]
-    fn different_monitor_on_same_connector_is_new() {
+    fn different_monitor_on_same_connector_replaces() {
         let mut p = P::default();
         p.park(1, 10, "Dell U2720Q ABC".into(), "t1");
 
+        // The old monitor's output goes now rather than at the end of its grace period.
         let (what, token) = p.reconnect(1, 10, "LG 27UL850 XYZ");
-        assert_eq!(what, Reconnect::New);
-        assert_eq!(token, None);
-        // The old monitor still waits out its grace period.
-        assert!(p.contains(&1));
-        assert_eq!(p.take(1), Some("t1"));
+        assert_eq!(what, Reconnect::Replace { old_crtc: 1 });
+        assert_eq!(token, Some("t1"));
+        assert!(p.is_empty());
+
+        // Also when the new monitor gets a different CRTC.
+        p.park(1, 10, "Dell U2720Q ABC".into(), "t2");
+        let (what, token) = p.reconnect(2, 10, "LG 27UL850 XYZ");
+        assert_eq!(what, Reconnect::Replace { old_crtc: 1 });
+        assert_eq!(token, Some("t2"));
     }
 
     #[test]

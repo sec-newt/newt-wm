@@ -97,11 +97,11 @@ impl Backend {
         }
     }
 
-    /// Whether the output's monitor is unplugged for now, waiting out its hotplug grace period.
-    /// Nothing on it can be seen, and it is cleared before it shows anything again.
-    pub fn is_output_parked(&self, output: &Output) -> bool {
+    /// Whether the output's monitor is unplugged for now, waiting out its hotplug grace period,
+    /// and its screen is blanked, so nothing from before can show when it comes back.
+    pub fn is_output_parked_and_blank(&self, output: &Output) -> bool {
         match self {
-            Backend::Tty(tty) => tty.is_output_parked(output),
+            Backend::Tty(tty) => tty.is_output_parked_and_blank(output),
             Backend::Winit(_) | Backend::Headless(_) => false,
         }
     }

@@ -5207,8 +5207,8 @@ impl Niri {
         // Update the lock render state on successful render, or if monitors are inactive. When
         // monitors are inactive on a TTY, they have no framebuffer attached, so no sensitive data
         // from a last render will be visible. The same goes for a monitor that is unplugged during
-        // its hotplug grace period: it is cleared before it shows anything again.
-        let parked = backend.is_output_parked(output);
+        // its hotplug grace period once it has been blanked.
+        let parked = backend.is_output_parked_and_blank(output);
         if res != RenderResult::Skipped || !self.monitors_active || parked {
             state.lock_render_state = if is_locked {
                 LockRenderState::Locked

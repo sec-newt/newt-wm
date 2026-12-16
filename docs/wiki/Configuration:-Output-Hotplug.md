@@ -30,7 +30,7 @@ The default is 3000 ms. On the KVM this was made for, each flap brings the monit
 - During the grace period the monitor is missing from `niri msg outputs`, but its workspaces and windows stay where they were.
 - A different monitor plugged into the same connector, or one that comes back on a different CRTC, is treated as a new monitor: the old output is removed right away and the new one added.
 - Monitors are told apart by make, model and serial. Two identical monitors without serial numbers, swapped on one connector within the grace period, look like the same monitor coming back. Set `reconnect-grace-ms 0` if you swap monitors like that.
-- If the screen locks while a monitor is in its grace period, the lock doesn't wait for that monitor. When it comes back, it is blanked and then shows the lock screen; what was on it before the lock never shows.
+- If the screen locks while a monitor is in its grace period, newt-wm blanks that monitor's output first, so what was on it before the lock can't show when it comes back; it then shows the lock screen. If blanking fails, the lock fails rather than leave it showing.
 - Setting `reconnect-grace-ms 0` and reloading the config removes any monitor still in its grace period right away.
 
 ### Cost

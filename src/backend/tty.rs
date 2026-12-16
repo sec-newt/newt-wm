@@ -395,6 +395,9 @@ struct Surface {
     /// Plot name for the presentation misprediction plot.
     presentation_misprediction_plot_name: tracy_client::PlotName,
     sequence_delta_plot_name: tracy_client::PlotName,
+    /// Blanked while its monitor was unplugged and the screen locked, so that the last frame
+    /// from before the lock can't show when the monitor relinks.
+    parked_blank: bool,
 }
 
 pub struct SurfaceDmabufFeedback {
@@ -1108,8 +1111,17 @@ impl Tty {
             self.connector_disconnected(niri, node, *crtc);
         }
 
+        let mut reconnect = false;
         for crtc in resumed {
-            self.resume_parked_output(niri, node, crtc);
+            if !self.resume_parked_output(niri, node, crtc) {
+                // Re-added below by on_output_config_changed(), which connects every connected
+                // monitor that has no output.
+                self.connector_disconnected(niri, node, crtc);
+                reconnect = true;
+            }
+        }
+        if reconnect {
+            self.on_output_config_changed(niri);
         }
 
         let Some(device) = self.devices.get_mut(&node) else {
@@ -1624,6 +1636,7 @@ impl Tty {
             time_since_presentation_plot_name,
             presentation_misprediction_plot_name,
             sequence_delta_plot_name,
+            parked_blank: false,
         };
 
         let res = device.surfaces.insert(crtc, surface);
@@ -1644,14 +1657,19 @@ impl Tty {
         Ok(())
     }
 
-    /// Whether the output's monitor is unplugged and waiting out its grace period.
-    pub fn is_output_parked(&self, output: &Output) -> bool {
+    /// Whether the output's monitor is unplugged, waiting out its grace period, and blanked, so
+    /// nothing from before can show when it relinks.
+    pub fn is_output_parked_and_blank(&self, output: &Output) -> bool {
         let Some(tty_state) = output.user_data().get::<TtyOutputState>() else {
             return false;
         };
-        self.devices
-            .get(&tty_state.node)
-            .is_some_and(|device| device.pending_disconnects.contains(&tty_state.crtc))
+        self.devices.get(&tty_state.node).is_some_and(|device| {
+            device.pending_disconnects.contains(&tty_state.crtc)
+                && device
+                    .surfaces
+                    .get(&tty_state.crtc)
+                    .is_some_and(|surface| surface.parked_blank)
+        })
     }
 
     /// The grace period for a disconnected output ran out: remove it for real.
@@ -1674,13 +1692,16 @@ impl Tty {
     }
 
     /// A parked output's monitor came back on the same CRTC: pick up where it left off.
-    fn resume_parked_output(&mut self, niri: &mut Niri, node: DrmNode, crtc: crtc::Handle) {
+    ///
+    /// Returns false if it can't safely carry on; the caller then removes the output and connects
+    /// the monitor afresh.
+    fn resume_parked_output(&mut self, niri: &mut Niri, node: DrmNode, crtc: crtc::Handle) -> bool {
         let Some(surface) = self
             .devices
             .get_mut(&node)
             .and_then(|device| device.surfaces.get_mut(&crtc))
         else {
-            return;
+            return true;
         };
 
         // The link went down, so don't trust the cached CRTC state. Same as on session resume.
@@ -1690,21 +1711,15 @@ impl Tty {
         surface.compositor.reset_buffers();
 
         // The screen may have been locked while the monitor was away, and its last frame was
-        // from before. Blank it so that frame never shows; the redraw below draws the lock.
-        if niri.is_locked() {
+        // from before. It was blanked when the lock began; if that didn't happen, blank it now,
+        // and if that fails, don't reuse the surface at all.
+        if niri.is_locked() && !surface.parked_blank {
             if let Err(err) = surface.compositor.clear() {
-                warn!("error clearing drm surface: {err:?}");
+                warn!("error blanking returning output while locked, re-adding it: {err:?}");
+                return false;
             }
         }
-
-        if !niri.monitors_active {
-            // Keep it off, like connector_connected() does for monitors that replug when powered
-            // off.
-            if let Err(err) = surface.compositor.clear() {
-                warn!("error clearing drm surface: {err:?}");
-            }
-            return;
-        }
+        surface.parked_blank = false;
 
         let output = niri
             .global_space
@@ -1714,9 +1729,38 @@ impl Tty {
                 tty_state.node == node && tty_state.crtc == crtc
             })
             .cloned();
+
+        // A page flip submitted before the link dropped may never complete; don't keep waiting
+        // for it.
+        if let Some(state) = output.as_ref().and_then(|o| niri.output_state.get_mut(o)) {
+            match mem::take(&mut state.redraw_state) {
+                RedrawState::WaitingForEstimatedVBlank(token)
+                | RedrawState::WaitingForEstimatedVBlankAndQueued(token) => {
+                    niri.event_loop.remove(token);
+                }
+                RedrawState::Idle | RedrawState::Queued | RedrawState::WaitingForVBlank { .. } => {}
+            }
+        }
+
+        if !niri.monitors_active {
+            // Keep it off, like connector_connected() does for monitors that replug when powered
+            // off.
+            if let Some(surface) = self
+                .devices
+                .get_mut(&node)
+                .and_then(|device| device.surfaces.get_mut(&crtc))
+            {
+                if let Err(err) = surface.compositor.clear() {
+                    warn!("error clearing drm surface: {err:?}");
+                }
+            }
+            return true;
+        }
+
         if let Some(output) = output {
             niri.queue_redraw(&output);
         }
+        true
     }
 
     fn connector_disconnected(&mut self, niri: &mut Niri, node: DrmNode, crtc: crtc::Handle) {
@@ -2025,8 +2069,16 @@ impl Tty {
 
         span.emit_text(&surface.name.connector);
 
-        // Its monitor is unplugged for now; there is nothing to show it on.
+        // Its monitor is unplugged for now; there is nothing to show it on. When it relinks, the
+        // CRTC scans out its last frame before we hear about it, so blank it before the lock may
+        // count it as safe.
         if device.pending_disconnects.contains(&tty_state.crtc) {
+            if niri.is_locked() && !surface.parked_blank {
+                match surface.compositor.clear() {
+                    Ok(()) => surface.parked_blank = true,
+                    Err(err) => warn!("error blanking unplugged output for the lock: {err:?}"),
+                }
+            }
             return rv;
         }
 
