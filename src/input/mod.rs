@@ -2369,14 +2369,28 @@ impl State {
             Action::ZoomReset => self.zoom_action(|_, _| MIN_ZOOM),
             Action::SetZoom(FloatOrInt(level)) => self.zoom_action(|_, cfg| clamp_zoom(level, cfg)),
             Action::ZoomToWindow => self.zoom_to_window(),
-            Action::ZoomFollowRect { id, rect } => self.zoom_follow_rect(id, rect),
+            Action::ZoomFollowRect {
+                id,
+                rect,
+                from_geometry,
+            } => self.zoom_follow_rect(id, rect, from_geometry),
             Action::FocusHighlight {
                 id,
                 rect,
                 no_follow,
-            } => self.focus_highlight(id, rect, no_follow),
+                from_geometry,
+                refresh,
+            } => self.focus_highlight(id, rect, no_follow, from_geometry, refresh),
             Action::FocusHighlightClear => {
+                self.niri.focus_highlight.hidden_by_pointer = false;
                 if self.niri.focus_highlight.set_target(None) {
+                    self.niri.queue_redraw_all();
+                }
+            }
+            Action::FocusHighlightClearFor(id) => {
+                // A late clear from one window must not remove another window's outline.
+                let fh = &mut self.niri.focus_highlight;
+                if fh.target().is_some_and(|t| t.window_id == id) && fh.set_target(None) {
                     self.niri.queue_redraw_all();
                 }
             }
@@ -2709,7 +2723,12 @@ impl State {
     }
 
     /// Pans the zoom so a rect in the focused window's surface, such as a text caret, is in view.
-    fn zoom_follow_rect(&mut self, id: Option<u64>, (x, y, w, h): (i32, i32, i32, i32)) {
+    fn zoom_follow_rect(
+        &mut self,
+        id: Option<u64>,
+        rect: (i32, i32, i32, i32),
+        from_geometry: bool,
+    ) {
         let Some((mapped, output)) = self.niri.layout.focus_with_output() else {
             return;
         };
@@ -2717,6 +2736,7 @@ impl State {
             return;
         }
         let output = output.clone();
+        let (x, y, w, h) = surface_rect(&mapped.window, rect, from_geometry);
         // From the surface origin to the window geometry, which is what the layout positions.
         let geometry_loc = mapped.window.geometry().loc.to_f64();
         let Some(window) = self
@@ -2750,7 +2770,14 @@ impl State {
         self.niri.queue_redraw(&output);
     }
 
-    fn focus_highlight(&mut self, id: Option<u64>, rect: (i32, i32, i32, i32), no_follow: bool) {
+    fn focus_highlight(
+        &mut self,
+        id: Option<u64>,
+        rect: (i32, i32, i32, i32),
+        no_follow: bool,
+        from_geometry: bool,
+        refresh: bool,
+    ) {
         let Some((mapped, _)) = self.niri.layout.focus_with_output() else {
             return;
         };
@@ -2762,7 +2789,13 @@ impl State {
         if !self.niri.keyboard_focus_is_window(mapped) {
             return;
         }
-        let (x, y, w, h) = rect;
+        // The pointer hid it, and focus hasn't moved since: keep it hidden.
+        if refresh && self.niri.focus_highlight.hidden_by_pointer {
+            return;
+        }
+        self.niri.focus_highlight.hidden_by_pointer = false;
+        // Kept relative to the surface, like the toolkits that count from there.
+        let (x, y, w, h) = surface_rect(&mapped.window, rect, from_geometry);
         let target = focus_highlight::Target {
             window_id,
             rect: Rectangle::new(
@@ -2777,7 +2810,7 @@ impl State {
         // A highlight that is turned off doesn't move the view either.
         let shown = !config.off && !self.niri.focus_highlight.disabled;
         if shown && config.zoom_follow && !no_follow {
-            self.zoom_follow_rect(Some(window_id), rect);
+            self.zoom_follow_rect(Some(window_id), (x, y, w, h), false);
         }
     }
 
@@ -2786,6 +2819,7 @@ impl State {
         if self.niri.config.borrow().focus_highlight.keyboard_only
             && self.niri.focus_highlight.set_target(None)
         {
+            self.niri.focus_highlight.hidden_by_pointer = true;
             self.niri.queue_redraw_all();
         }
     }
@@ -4767,6 +4801,33 @@ impl State {
 /// pressed keys as `suppressed`, thus preventing `releases` corresponding
 /// to them from being delivered.
 #[allow(clippy::too_many_arguments)]
+/// A rectangle an app reported in `window`, counted from the window's surface. GTK 4 counts from
+/// the window's geometry instead (`from_geometry`), which sits inside any client-side shadow.
+fn surface_rect(
+    window: &smithay::desktop::Window,
+    rect: (i32, i32, i32, i32),
+    from_geometry: bool,
+) -> (i32, i32, i32, i32) {
+    if from_geometry {
+        geometry_to_surface(rect, window.geometry().loc)
+    } else {
+        rect
+    }
+}
+
+fn geometry_to_surface(
+    (x, y, w, h): (i32, i32, i32, i32),
+    geometry_loc: Point<i32, Logical>,
+) -> (i32, i32, i32, i32) {
+    // Saturating: the numbers come from other programs over IPC.
+    (
+        x.saturating_add(geometry_loc.x),
+        y.saturating_add(geometry_loc.y),
+        w,
+        h,
+    )
+}
+
 fn should_intercept_key<'a>(
     suppressed_keys: &mut HashSet<Keycode>,
     bindings: impl IntoIterator<Item = &'a Bind>,
@@ -5668,6 +5729,25 @@ mod tests {
 
     use super::*;
     use crate::animation::Clock;
+
+    #[test]
+    fn huge_rects_do_not_overflow() {
+        let shadow = Point::from((20, 20));
+        assert_eq!(
+            geometry_to_surface((i32::MAX, i32::MAX, 1, 1), shadow),
+            (i32::MAX, i32::MAX, 1, 1)
+        );
+    }
+
+    #[test]
+    fn gtk4_rects_move_past_the_shadow() {
+        // A window drawing a 24 px shadow: its geometry starts 24 px into the surface.
+        let shadow = Point::from((24, 24));
+        assert_eq!(
+            geometry_to_surface((12, 124, 476, 34), shadow),
+            (36, 148, 476, 34)
+        );
+    }
 
     #[test]
     fn zoom_actions_allowed_when_locked_and_in_screenshot_ui() {
