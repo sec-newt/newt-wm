@@ -15,6 +15,7 @@ use anyhow::Context as _;
 use atspi::events::object::{StateChangedEvent, TextCaretMovedEvent};
 use atspi::events::{Event, ObjectEvents};
 use atspi::proxy::accessible::AccessibleProxy;
+use atspi::proxy::application::ApplicationProxy;
 use atspi::proxy::component::ComponentProxy;
 use atspi::proxy::text::TextProxy;
 use atspi::{AccessibilityConnection, CoordType, ObjectRef, Role, State};
@@ -69,20 +70,73 @@ async fn run() -> anyhow::Result<()> {
         }
     }
 
-    let mut pids = HashMap::new();
+    // Apps often lay a window out again just after focusing a control in it: a dialog grows to
+    // the size newt-wm gives it, or its text arrives late. The control moves, so look again when
+    // newt-wm resizes the window and a few times shortly after each focus change.
+    let (resized_tx, resized_rx) = async_channel::unbounded();
+    std::thread::spawn(move || watch_window_sizes(resized_tx));
+
+    let mut apps = HashMap::new();
+    let mut outlined = Outlined::default();
+    let mut rechecks = Rechecks::default();
     let mut events = std::pin::pin!(a11y.event_stream());
-    while let Some(event) = events.next().await {
-        let (item, offset) = match event {
-            Ok(Event::Object(ObjectEvents::TextCaretMoved(e))) => (e.item, Some(e.position)),
-            // A text field gaining focus: show where its caret already is.
-            Ok(Event::Object(ObjectEvents::StateChanged(e)))
-                if e.state == State::Focused && e.enabled =>
-            {
-                (e.item, None)
+    loop {
+        let wake = futures_lite::future::or(
+            async { Wake::A11y(events.next().await) },
+            futures_lite::future::or(
+                async {
+                    match resized_rx.recv().await {
+                        Ok(id) => Wake::Resized(id),
+                        // The watcher only stops if it can't run at all; carry on without it.
+                        Err(_) => futures_lite::future::pending().await,
+                    }
+                },
+                async {
+                    match rechecks.next_at() {
+                        Some(at) => {
+                            async_io::Timer::at(at).await;
+                            Wake::Recheck
+                        }
+                        None => futures_lite::future::pending().await,
+                    }
+                },
+            ),
+        )
+        .await;
+        let (item, offset, recheck) = match wake {
+            Wake::A11y(None) => break,
+            Wake::A11y(Some(event)) => match event {
+                Ok(Event::Object(ObjectEvents::TextCaretMoved(e))) => {
+                    (e.item, Some(e.position), false)
+                }
+                // A text field gaining focus: show where its caret already is.
+                Ok(Event::Object(ObjectEvents::StateChanged(e)))
+                    if e.state == State::Focused && e.enabled =>
+                {
+                    rechecks.start(std::time::Instant::now());
+                    (e.item, None, false)
+                }
+                _ => continue,
+            },
+            Wake::Resized(id) => {
+                if outlined.window != Some(id) {
+                    continue;
+                }
+                let Some(item) = outlined.item.clone() else {
+                    continue;
+                };
+                debug(format_args!("window {id}: resized, looking again"));
+                (item, None, true)
             }
-            _ => continue,
+            Wake::Recheck => {
+                rechecks.done_one();
+                let Some(item) = outlined.item.clone() else {
+                    continue;
+                };
+                (item, None, true)
+            }
         };
-        if let Err(err) = follow(&a11y, &mut pids, &item, offset).await {
+        if let Err(err) = follow(&a11y, &mut apps, &mut outlined, &item, offset, recheck).await {
             // Apps come and go mid-call; one failed lookup is not worth stopping for.
             eprintln!("newt-caret: {err:#}");
         }
@@ -90,11 +144,116 @@ async fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
+enum Wake {
+    A11y(Option<atspi::Result<Event>>),
+    Resized(u64),
+    Recheck,
+}
+
+/// The control newt-caret last outlined, so it can look at it again.
+#[derive(Default)]
+struct Outlined {
+    item: Option<ObjectRef>,
+    window: Option<u64>,
+    /// What was last sent for it: the box, or `None` after clearing.
+    sent: Option<Option<Rect>>,
+}
+
+/// After a focus change, how long until each extra look at the control.
+const RECHECK_AFTER_MS: [u64; 3] = [250, 1000, 2500];
+
+/// When to look at the focused control again after a focus change.
+#[derive(Default)]
+struct Rechecks {
+    focused_at: Option<std::time::Instant>,
+    done: usize,
+}
+
+impl Rechecks {
+    fn start(&mut self, now: std::time::Instant) {
+        self.focused_at = Some(now);
+        self.done = 0;
+    }
+
+    fn next_at(&self) -> Option<std::time::Instant> {
+        let ms = RECHECK_AFTER_MS.get(self.done)?;
+        Some(self.focused_at? + std::time::Duration::from_millis(*ms))
+    }
+
+    fn done_one(&mut self) {
+        self.done += 1;
+    }
+}
+
+/// Sends the id of each window whose size newt-wm changes, for as long as newt-wm runs.
+fn watch_window_sizes(resized: async_channel::Sender<u64>) {
+    let mut sizes = SizeWatch::default();
+    loop {
+        let stream =
+            Socket::connect().and_then(|mut socket| match socket.send(Request::EventStream)? {
+                Ok(_) => Ok(socket.read_events()),
+                Err(err) => Err(std::io::Error::other(err)),
+            });
+        if let Ok(mut read_event) = stream {
+            while let Ok(event) = read_event() {
+                for id in sizes.resized(&event) {
+                    if resized.send_blocking(id).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+        // newt-wm restarting, or not up yet: try again shortly.
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+}
+
+/// Window sizes as newt-wm last reported them, to tell real resizes from moves and scrolling.
+#[derive(Default)]
+struct SizeWatch {
+    sizes: HashMap<u64, (i32, i32)>,
+}
+
+impl SizeWatch {
+    /// The windows whose size this event changes.
+    fn resized(&mut self, event: &niri_ipc::Event) -> Vec<u64> {
+        let mut changed = Vec::new();
+        let mut note = |id: u64, size: (i32, i32)| {
+            if self.sizes.insert(id, size).is_some_and(|old| old != size) {
+                changed.push(id);
+            }
+        };
+        match event {
+            niri_ipc::Event::WindowsChanged { windows } => {
+                self.sizes.clear();
+                for w in windows {
+                    self.sizes.insert(w.id, w.layout.window_size);
+                }
+            }
+            niri_ipc::Event::WindowOpenedOrChanged { window } => {
+                note(window.id, window.layout.window_size);
+            }
+            niri_ipc::Event::WindowLayoutsChanged { changes } => {
+                for (id, layout) in changes {
+                    note(*id, layout.window_size);
+                }
+            }
+            niri_ipc::Event::WindowClosed { id } => {
+                self.sizes.remove(id);
+            }
+            _ => (),
+        }
+        changed
+    }
+}
+
 async fn follow(
     a11y: &AccessibilityConnection,
-    pids: &mut HashMap<String, Option<u32>>,
+    apps: &mut HashMap<String, App>,
+    outlined: &mut Outlined,
     item: &ObjectRef,
     offset: Option<i32>,
+    recheck: bool,
 ) -> anyhow::Result<()> {
     let conn = a11y.connection();
     let Some(FocusedWindow {
@@ -106,16 +265,15 @@ async fn follow(
         return Ok(());
     };
     let name = item.name.to_string();
-    let pid = match pids.get(&name) {
-        Some(pid) => *pid,
+    let app = match apps.get(&name) {
+        Some(app) => *app,
         None => {
-            let dbus = DBusProxy::new(conn).await?;
-            let bus_name = BusName::try_from(name.as_str())?;
-            let pid = dbus.get_connection_unix_process_id(bus_name).await.ok();
-            pids.insert(name.clone(), pid);
-            pid
+            let app = App::look_up(conn, &name).await?;
+            apps.insert(name.clone(), app);
+            app
         }
     };
+    let App { pid, from_geometry } = app;
     if !is_focused_app(pid, focused_pid) {
         return Ok(());
     }
@@ -160,15 +318,25 @@ async fn follow(
             Some((Role::TreeTable, table)) => widget.map(|cell| row_across(cell, table)),
             _ => widget,
         };
+        let outline = if in_popup_menu {
+            None
+        } else {
+            widget.filter(|w| worth_highlighting(*w, window_size))
+        };
+        // Looking again found the control where it was: nothing to tell newt-wm.
+        if recheck && outlined.window == Some(id) && outlined.sent == Some(outline) {
+            return Ok(());
+        }
+        outlined.item = Some(item.clone());
+        outlined.window = Some(id);
+        outlined.sent = Some(outline);
         if in_popup_menu {
             // Menu items are laid out in their own popup surface, so their window coordinates
             // don't place them on the window; drop the old outline rather than leave it over
             // the menu.
             debug(format_args!("window {id}: focus is in a popup menu"));
             send(Action::FocusHighlightClear {})?;
-        } else if let Some((x, y, width, height)) =
-            widget.filter(|w| worth_highlighting(*w, window_size))
-        {
+        } else if let Some((x, y, width, height)) = outline {
             debug(format_args!(
                 "window {id}: focused control at {x},{y} size {width}x{height}"
             ));
@@ -179,6 +347,7 @@ async fn follow(
                 width,
                 height,
                 no_follow: caret_offset.is_some(),
+                from_geometry,
             })?;
         } else {
             // Nothing worth outlining (say, a view covering the whole window): don't leave the
@@ -214,11 +383,54 @@ async fn follow(
         y,
         width,
         height,
+        from_geometry,
     };
     debug(format_args!(
         "window {id}: caret at {x},{y} size {width}x{height}"
     ));
     send(action)
+}
+
+/// What newt-caret needs to know about an app on the accessibility bus.
+#[derive(Clone, Copy)]
+struct App {
+    pid: Option<u32>,
+    /// Whether it reports positions from its window's geometry rather than its surface.
+    from_geometry: bool,
+}
+
+impl App {
+    async fn look_up(conn: &zbus::Connection, name: &str) -> anyhow::Result<Self> {
+        let dbus = DBusProxy::new(conn).await?;
+        let bus_name = BusName::try_from(name)?;
+        let pid = dbus.get_connection_unix_process_id(bus_name).await.ok();
+        let toolkit = match ApplicationProxy::builder(conn)
+            .destination(name.to_owned())?
+            .path("/org/a11y/atspi/accessible/root")?
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await
+        {
+            Ok(app) => (
+                app.toolkit_name().await.unwrap_or_default(),
+                app.version().await.unwrap_or_default(),
+            ),
+            Err(_) => Default::default(),
+        };
+        let from_geometry = counts_from_geometry(&toolkit.0, &toolkit.1);
+        debug(format_args!(
+            "{name}: toolkit {:?} {:?}, pid {pid:?}",
+            toolkit.0, toolkit.1
+        ));
+        Ok(Self { pid, from_geometry })
+    }
+}
+
+/// Whether a toolkit reports window coordinates from the window's geometry (its visible edge)
+/// instead of its surface. GTK 4 does; GTK 3, Qt and the browsers count from the surface, which
+/// includes any shadow the app draws around itself.
+fn counts_from_geometry(toolkit: &str, version: &str) -> bool {
+    toolkit.eq_ignore_ascii_case("gtk") && version.split('.').next() == Some("4")
 }
 
 /// The role of `item`'s parent, and the parent's box in window coordinates if it has one.
@@ -402,6 +614,60 @@ mod tests {
             row_across((67, 97, 194, 23), Some((0, 0, 0, 0))),
             (67, 97, 194, 23)
         );
+    }
+
+    #[test]
+    fn only_gtk4_counts_from_the_geometry() {
+        assert!(counts_from_geometry("GTK", "4.24.2"));
+        assert!(!counts_from_geometry("GTK", "3.24.52"));
+        assert!(!counts_from_geometry("Qt", "6.10.1"));
+        assert!(!counts_from_geometry("", ""));
+    }
+
+    #[test]
+    fn rechecks_follow_a_focus_change_then_stop() {
+        let mut rechecks = Rechecks::default();
+        assert_eq!(rechecks.next_at(), None);
+        let now = std::time::Instant::now();
+        rechecks.start(now);
+        for ms in RECHECK_AFTER_MS {
+            assert_eq!(
+                rechecks.next_at(),
+                Some(now + std::time::Duration::from_millis(ms))
+            );
+            rechecks.done_one();
+        }
+        assert_eq!(rechecks.next_at(), None);
+        // A new focus change starts over.
+        rechecks.start(now);
+        assert!(rechecks.next_at().is_some());
+    }
+
+    fn layout(size: (i32, i32), pos: (f64, f64)) -> niri_ipc::WindowLayout {
+        niri_ipc::WindowLayout {
+            pos_in_scrolling_layout: None,
+            tile_size: (f64::from(size.0), f64::from(size.1)),
+            window_size: size,
+            tile_pos_in_workspace_view: Some(pos),
+            window_offset_in_tile: (0., 0.),
+        }
+    }
+
+    #[test]
+    fn only_size_changes_count_as_resizes() {
+        let mut watch = SizeWatch::default();
+        let changes = |id, size, pos| niri_ipc::Event::WindowLayoutsChanged {
+            changes: vec![(id, layout(size, pos))],
+        };
+        // First sighting: nothing to compare with.
+        assert!(watch.resized(&changes(7, (500, 300), (0., 0.))).is_empty());
+        // Moving or scrolling the window doesn't move controls inside it.
+        assert!(watch
+            .resized(&changes(7, (500, 300), (40., 90.)))
+            .is_empty());
+        assert_eq!(watch.resized(&changes(7, (500, 600), (40., 90.))), vec![7]);
+        watch.resized(&niri_ipc::Event::WindowClosed { id: 7 });
+        assert!(watch.resized(&changes(7, (800, 600), (0., 0.))).is_empty());
     }
 
     #[test]

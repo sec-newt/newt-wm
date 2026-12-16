@@ -930,7 +930,8 @@ pub enum Action {
     LocatePointer {},
     /// Pan the zoom so a rectangle in the focused window stays in view, such as a text caret.
     ///
-    /// The rectangle is relative to the window's surface, as toolkits report it. Does nothing
+    /// The rectangle is relative to the window's surface, as toolkits report it, or to its
+    /// geometry with `from-geometry`. Does nothing
     /// when the output isn't zoomed. Used by `newt-caret`.
     ZoomFollowRect {
         /// Only act if this window is still focused.
@@ -948,10 +949,17 @@ pub enum Action {
         /// Height of the rectangle.
         #[cfg_attr(feature = "clap", arg(long, default_value_t = 1))]
         height: i32,
+        /// The rectangle is relative to the window's visible edge (its geometry), not its surface.
+        /// GTK 4 reports positions this way; GTK 3 and Qt count from the surface, which includes
+        /// any client-side shadow.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        from_geometry: bool,
     },
     /// Outline a control in the focused window, such as the focused button (focus highlight).
     ///
-    /// The rectangle is relative to the window's surface, as toolkits report it. When zoomed in,
+    /// The rectangle is relative to the window's surface, as toolkits report it, or to its
+    /// geometry with `from-geometry`. When zoomed in,
     /// the view also pans to keep it in sight, unless `no-follow` is set. Used by `newt-caret`.
     FocusHighlight {
         /// Only act if this window is still focused.
@@ -973,6 +981,12 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         #[serde(default)]
         no_follow: bool,
+        /// The rectangle is relative to the window's visible edge (its geometry), not its surface.
+        /// GTK 4 reports positions this way; GTK 3 and Qt count from the surface, which includes
+        /// any client-side shadow.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        from_geometry: bool,
     },
     /// Remove the focus highlight until the next one arrives.
     FocusHighlightClear {},

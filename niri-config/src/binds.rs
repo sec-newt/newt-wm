@@ -371,6 +371,7 @@ pub enum Action {
     ZoomFollowRect {
         id: Option<u64>,
         rect: (i32, i32, i32, i32),
+        from_geometry: bool,
     },
     LocatePointer,
     #[knuffel(skip)]
@@ -378,6 +379,7 @@ pub enum Action {
         id: Option<u64>,
         rect: (i32, i32, i32, i32),
         no_follow: bool,
+        from_geometry: bool,
     },
     FocusHighlightClear,
     ToggleFocusHighlight,
@@ -754,9 +756,11 @@ impl From<niri_ipc::Action> for Action {
                 y,
                 width,
                 height,
+                from_geometry,
             } => Self::ZoomFollowRect {
                 id,
                 rect: (x, y, width, height),
+                from_geometry,
             },
             niri_ipc::Action::LocatePointer {} => Self::LocatePointer,
             niri_ipc::Action::FocusHighlight {
@@ -766,10 +770,12 @@ impl From<niri_ipc::Action> for Action {
                 width,
                 height,
                 no_follow,
+                from_geometry,
             } => Self::FocusHighlight {
                 id,
                 rect: (x, y, width, height),
                 no_follow,
+                from_geometry,
             },
             niri_ipc::Action::FocusHighlightClear {} => Self::FocusHighlightClear,
             niri_ipc::Action::ToggleFocusHighlight {} => Self::ToggleFocusHighlight,

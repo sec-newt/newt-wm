@@ -24,6 +24,7 @@ fn highlight(id: Option<u64>, no_follow: bool) -> Action {
         id,
         rect: (600, 300, 120, 30),
         no_follow,
+        from_geometry: false,
     }
 }
 
@@ -51,6 +52,44 @@ fn highlight_is_kept_for_the_focused_window_only() {
 
     f.niri_state().do_action(Action::FocusHighlightClear, false);
     assert_eq!(f.niri().focus_highlight.target(), None);
+}
+
+#[test]
+fn gtk4_rects_count_from_the_geometry() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    // A window with a 20 px client-side shadow around a 600x360 window.
+    let id = f.add_client();
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.set_size(640, 400);
+    window.set_window_geometry(20, 20, 600, 360);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    f.niri_complete_animations();
+    let id = focused_id(&mut f);
+
+    // GTK 3 and Qt count from the surface: kept as is.
+    f.niri_state().do_action(highlight(Some(id), true), false);
+    let target = f.niri().focus_highlight.target().unwrap();
+    assert_eq!(target.rect.loc, Point::from((600., 300.)));
+
+    // GTK 4 counts from the geometry: moved past the shadow.
+    f.niri_state().do_action(
+        Action::FocusHighlight {
+            id: Some(id),
+            rect: (600, 300, 120, 30),
+            no_follow: true,
+            from_geometry: true,
+        },
+        false,
+    );
+    let target = f.niri().focus_highlight.target().unwrap();
+    assert_eq!(target.rect.loc, Point::from((620., 320.)));
 }
 
 #[test]
@@ -189,11 +228,13 @@ fn ipc_round_trip() {
             width: 3,
             height: 4,
             no_follow: true,
+            from_geometry: true,
         }),
         C::FocusHighlight {
             id: Some(3),
             rect: (1, 2, 3, 4),
             no_follow: true,
+            from_geometry: true,
         }
     );
     assert_eq!(

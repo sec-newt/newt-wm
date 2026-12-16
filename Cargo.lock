@@ -2238,6 +2238,8 @@ name = "newt-caret"
 version = "26.4.0"
 dependencies = [
  "anyhow",
+ "async-channel",
+ "async-io",
  "atspi",
  "futures-lite",
  "niri-ipc",
