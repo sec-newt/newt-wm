@@ -1644,6 +1644,16 @@ impl Tty {
         Ok(())
     }
 
+    /// Whether the output's monitor is unplugged and waiting out its grace period.
+    pub fn is_output_parked(&self, output: &Output) -> bool {
+        let Some(tty_state) = output.user_data().get::<TtyOutputState>() else {
+            return false;
+        };
+        self.devices
+            .get(&tty_state.node)
+            .is_some_and(|device| device.pending_disconnects.contains(&tty_state.crtc))
+    }
+
     /// The grace period for a disconnected output ran out: remove it for real.
     fn on_disconnect_grace_expired(&mut self, niri: &mut Niri, node: DrmNode, crtc: crtc::Handle) {
         let Some(device) = self.devices.get_mut(&node) else {
@@ -1678,6 +1688,14 @@ impl Tty {
             warn!("error resetting DrmCompositor state: {err:?}");
         }
         surface.compositor.reset_buffers();
+
+        // The screen may have been locked while the monitor was away, and its last frame was
+        // from before. Blank it so that frame never shows; the redraw below draws the lock.
+        if niri.is_locked() {
+            if let Err(err) = surface.compositor.clear() {
+                warn!("error clearing drm surface: {err:?}");
+            }
+        }
 
         if !niri.monitors_active {
             // Keep it off, like connector_connected() does for monitors that replug when powered
@@ -2006,6 +2024,11 @@ impl Tty {
         };
 
         span.emit_text(&surface.name.connector);
+
+        // Its monitor is unplugged for now; there is nothing to show it on.
+        if device.pending_disconnects.contains(&tty_state.crtc) {
+            return rv;
+        }
 
         if !device.drm.is_active() {
             // This branch hits any time we try to render while the user had switched to a
@@ -2498,6 +2521,15 @@ impl Tty {
                         return true;
                     }
                 }
+                // An external monitor in its grace period still counts, so that a flapping
+                // monitor doesn't turn the panel on and off again.
+                for (crtc, surface) in &device.surfaces {
+                    if device.pending_disconnects.contains(crtc)
+                        && !is_laptop_panel(&surface.name.connector)
+                    {
+                        return true;
+                    }
+                }
             }
         }
 
@@ -2513,6 +2545,24 @@ impl Tty {
             return;
         }
         self.update_output_config_on_resume = false;
+
+        // The grace period was turned off: outputs still waiting it out are removed now.
+        if self.config.borrow().output_hotplug.reconnect_grace_ms == 0 {
+            let mut expired = Vec::new();
+            for (&node, device) in &mut self.devices {
+                for (crtc, token) in device.pending_disconnects.drain() {
+                    niri.event_loop.remove(token);
+                    expired.push((node, crtc));
+                }
+            }
+            for (node, crtc) in expired {
+                debug!("grace period turned off, removing the output on crtc {crtc:?}");
+                self.connector_disconnected(niri, node, crtc);
+                if let Some(device) = self.devices.get_mut(&node) {
+                    device.known_crtcs.remove(&crtc);
+                }
+            }
+        }
 
         // Figure out if we should disable laptop panels.
         let disable_laptop_panels = self.should_disable_laptop_panels(niri.is_lid_closed);

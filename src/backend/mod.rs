@@ -97,6 +97,15 @@ impl Backend {
         }
     }
 
+    /// Whether the output's monitor is unplugged for now, waiting out its hotplug grace period.
+    /// Nothing on it can be seen, and it is cleared before it shows anything again.
+    pub fn is_output_parked(&self, output: &Output) -> bool {
+        match self {
+            Backend::Tty(tty) => tty.is_output_parked(output),
+            Backend::Winit(_) | Backend::Headless(_) => false,
+        }
+    }
+
     pub fn mod_key(&self, config: &Config) -> ModKey {
         match self {
             Backend::Winit(_) => config.input.mod_key_nested.unwrap_or({

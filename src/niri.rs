@@ -1680,6 +1680,11 @@ impl State {
             output_config_changed = true;
         }
 
+        // Turning the hotplug grace period off removes outputs still waiting it out.
+        if config.output_hotplug != old_config.output_hotplug {
+            output_config_changed = true;
+        }
+
         // FIXME: move backdrop rendering into layout::Monitor, then this will become unnecessary.
         if config.overview.backdrop_color != old_config.overview.backdrop_color {
             output_config_changed = true;
@@ -5201,8 +5206,10 @@ impl Niri {
 
         // Update the lock render state on successful render, or if monitors are inactive. When
         // monitors are inactive on a TTY, they have no framebuffer attached, so no sensitive data
-        // from a last render will be visible.
-        if res != RenderResult::Skipped || !self.monitors_active {
+        // from a last render will be visible. The same goes for a monitor that is unplugged during
+        // its hotplug grace period: it is cleared before it shows anything again.
+        let parked = backend.is_output_parked(output);
+        if res != RenderResult::Skipped || !self.monitors_active || parked {
             state.lock_render_state = if is_locked {
                 LockRenderState::Locked
             } else {
