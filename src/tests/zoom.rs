@@ -188,6 +188,7 @@ fn zoom_follow_rect_brings_a_caret_into_view() {
     let caret = |id| Action::ZoomFollowRect {
         id,
         rect: (600, 300, 2, 20),
+        from_geometry: false,
     };
     let before = f.niri().output_state[&o].zoom.focal();
     f.niri_state().do_action(caret(None), false);

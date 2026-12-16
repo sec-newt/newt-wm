@@ -316,13 +316,23 @@ hotkey-overlay {
 #### `text-size`
 
 Font size of the overlay text, in logical pixels, from 8 to 72. The default is 14.
-If a long list would not fit on the screen at that size, the text is made smaller until it does.
+If a long list would not fit on the screen at that size, it is split into two or more columns.
+Only if the columns would not fit the screen's width either is the text made smaller until it fits.
+
+The exit confirmation dialog (`quit`) uses the same text size, and its padding and border grow with it.
 
 ```kdl
 hotkey-overlay {
     text-size 24
 }
 ```
+
+#### Zooming while it's open
+
+Modifier keys on their own (Super, Shift, Ctrl, Alt, and Caps Lock or whatever is mapped to them), scrolling, and binds for `zoom-in`, `zoom-out`, `zoom-reset` and `set-zoom` don't close the overlay.
+So you can hold Mod and scroll, or press your zoom keys, to zoom in and read it.
+Escape or any other key closes it.
+The exit confirmation dialog likewise stays open through modifier keys and scrolling.
 
 #### Inside a mode
 

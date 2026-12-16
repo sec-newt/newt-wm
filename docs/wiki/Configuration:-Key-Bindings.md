@@ -144,7 +144,8 @@ binds {
 }
 ```
 
-Binds with custom titles are listed after the hardcoded binds and before non-customized Spawn binds.
+Binds with custom titles are listed first, right after the key that opens the overlay, in config order; the hardcoded binds and non-customized Spawn binds follow.
+So giving a title to the keys you use most puts them at the top.
 
 To remove a hardcoded bind from the hotkey overlay, set the property to null:
 ```kdl

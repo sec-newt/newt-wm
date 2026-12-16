@@ -14,6 +14,7 @@ mod layer_shell;
 mod minimize;
 mod modes;
 mod notice;
+mod overlays;
 mod pointer_trail;
 mod remove_output;
 mod scratchpad;

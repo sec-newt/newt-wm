@@ -25,6 +25,8 @@ const PADDING: i32 = 8;
 const FONT: &str = "sans";
 const BORDER: i32 = 4;
 const LINE_INTERVAL: i32 = 2;
+/// Space between columns, in multiples of PADDING.
+const COLUMN_GAP: i32 = 4;
 const MIN_TEXT_SIZE: f64 = 8.;
 const TITLE: &str = "Important Hotkeys";
 
@@ -39,8 +41,8 @@ pub struct HotkeyOverlay {
 
 pub struct RenderedOverlay {
     buffer: Option<TextureBuffer<GlesTexture>>,
-    /// Logical output height the overlay was fitted to.
-    fit_height: i32,
+    /// Logical output size (width, height) the overlay was fitted to.
+    fit_size: (i32, i32),
 }
 
 impl HotkeyOverlay {
@@ -85,6 +87,11 @@ impl HotkeyOverlay {
         self.is_open
     }
 
+    /// The mode whose keys are shown, if any.
+    pub fn mode(&self) -> Option<&str> {
+        self.mode.as_deref()
+    }
+
     pub fn on_hotkey_config_updated(&mut self, mod_key: ModKey) {
         self.mod_key = mod_key;
         self.buffers.borrow_mut().clear();
@@ -107,8 +114,9 @@ impl HotkeyOverlay {
 
         // FIXME: should probably use the working area rather than view size.
         let weak = output.downgrade();
+        let fit_size = (output_size.w.round() as i32, output_size.h.round() as i32);
         if let Some(rendered) = buffers.get(&weak) {
-            if rendered.fit_height != output_size.h.round() as i32 {
+            if rendered.fit_size != fit_size {
                 buffers.remove(&weak);
             } else if let Some(buffer) = &rendered.buffer {
                 if buffer.texture_scale() != Scale::from(scale) {
@@ -125,11 +133,11 @@ impl HotkeyOverlay {
                 self.mod_key,
                 self.mode.as_deref(),
                 scale,
-                output_size.h.round() as i32,
+                fit_size,
             )
             .unwrap_or_else(|_| RenderedOverlay {
                 buffer: None,
-                fit_height: output_size.h.round() as i32,
+                fit_size,
             })
         });
         let buffer = rendered.buffer.as_ref()?;
@@ -254,11 +262,40 @@ fn format_bind(binds: &[Bind], action: &Action) -> Option<(Option<Key>, String)>
     Some((key, title))
 }
 
+/// The actions the general overlay lists, in order: the overlay key itself, then every bind
+/// with a custom `hotkey-overlay-title` (your own picks, in config order), then niri's stock list.
 fn collect_actions(config: &Config) -> Vec<&Action> {
     let binds = &config.binds.0;
 
-    // Collect actions that we want to show.
     let mut actions = vec![&Action::ShowHotkeyOverlay];
+
+    // Actions with a custom hotkey-overlay-title come first, so they are not buried under the
+    // stock list.
+    for bind in binds {
+        if matches!(bind.hotkey_overlay_title, Some(Some(_))) && !actions.contains(&&bind.action) {
+            actions.push(&bind.action);
+        }
+    }
+
+    for action in stock_actions(config) {
+        if !actions.contains(&action) {
+            actions.push(action);
+        }
+    }
+
+    if config.hotkey_overlay.hide_not_bound {
+        // Only keep actions that have been bound, the overlay key itself included.
+        actions.retain(|&action| binds.iter().any(|bind| bind.action == *action))
+    }
+
+    actions
+}
+
+/// niri's own list of important actions, shown after the custom-titled ones.
+fn stock_actions(config: &Config) -> Vec<&Action> {
+    let binds = &config.binds.0;
+
+    let mut actions = Vec::new();
 
     // Prefer Quit(false) if found, otherwise try Quit(true), and if there's neither, fall back to
     // Quit(false).
@@ -365,16 +402,6 @@ fn collect_actions(config: &Config) -> Vec<&Action> {
         actions.push(&bind.action);
     }
 
-    // Add actions with a custom hotkey-overlay-title.
-    for bind in binds {
-        if matches!(bind.hotkey_overlay_title, Some(Some(_))) {
-            // Avoid duplicate actions.
-            if !actions.contains(&&bind.action) {
-                actions.push(&bind.action);
-            }
-        }
-    }
-
     // Add the spawn actions.
     for bind in binds.iter().filter(|bind| {
         matches!(bind.action, Action::Spawn(_) | Action::SpawnSh(_))
@@ -392,11 +419,6 @@ fn collect_actions(config: &Config) -> Vec<&Action> {
         }
     }
 
-    if config.hotkey_overlay.hide_not_bound {
-        // Only keep actions that have been bound
-        actions.retain(|&action| binds.iter().any(|bind| bind.action == *action))
-    }
-
     actions
 }
 
@@ -406,19 +428,13 @@ fn render(
     mod_key: ModKey,
     mode: Option<&str>,
     scale: f64,
-    output_height: i32,
+    output_size: (i32, i32),
 ) -> anyhow::Result<RenderedOverlay> {
     let _span = tracy_client::span!("hotkey_overlay::render");
 
-    // let margin = MARGIN * scale;
     let padding: i32 = to_physical_precise_round(scale, PADDING);
     let line_interval: i32 = to_physical_precise_round(scale, LINE_INTERVAL);
-
-    // FIXME: if it doesn't fit, try splitting in two columns or something.
-    // let mut target_size = output_size;
-    // target_size.w -= margin * 2;
-    // target_size.h -= margin * 2;
-    // anyhow::ensure!(target_size.w > 0 && target_size.h > 0);
+    let column_gap = padding * COLUMN_GAP;
 
     let heading = title(config, mode);
     let mut rows = rows(config, mode);
@@ -435,79 +451,61 @@ fn render(
         })
         .collect::<Vec<_>>();
 
-    // The overlay (plus its border) should fit on the output; if a long list doesn't fit at the
-    // configured text size, shrink the text until it does (down to a floor of 8).
-    let max_height = to_physical_precise_round::<i32>(scale, output_height - BORDER * 2);
+    // The overlay (plus its border) should fit on the output. If a long list doesn't fit in one
+    // column at the configured text size, split it into more columns; only if no number of
+    // columns fits the width, shrink the text until it does (down to a floor of 8).
+    let max_size = (
+        to_physical_precise_round::<i32>(scale, output_size.0 - BORDER * 2),
+        to_physical_precise_round::<i32>(scale, output_size.1 - BORDER * 2),
+    );
     let mut text_size = f64::from(config.hotkey_overlay.text_size);
     let mut font = FontDescription::from_string(FONT);
-    loop {
+    let (title_size, sizes, plan) = loop {
         font.set_absolute_size(to_physical_precise_round(
             scale,
             text_size * f64::from(pango::SCALE),
         ));
-        let height = measure_height(&font, &heading, &strings, padding, line_interval)?;
-        if height <= max_height || text_size <= MIN_TEXT_SIZE {
-            break;
+        let (title_size, sizes) = measure(&font, &heading, &strings)?;
+        let plan = plan_columns(
+            &sizes,
+            title_size,
+            padding,
+            line_interval,
+            column_gap,
+            max_size,
+        );
+        match plan {
+            Some(plan) => break (title_size, sizes, plan),
+            None if text_size <= MIN_TEXT_SIZE => {
+                // Nothing fits even at the smallest size: use one column and let it run off.
+                let plan = plan_columns(
+                    &sizes,
+                    title_size,
+                    padding,
+                    line_interval,
+                    column_gap,
+                    (i32::MAX, i32::MAX),
+                )
+                .unwrap();
+                break (title_size, sizes, plan);
+            }
+            None => text_size = (text_size * 0.9).min(text_size - 0.5).max(MIN_TEXT_SIZE),
         }
-        let shrunk = text_size * f64::from(max_height) / f64::from(height);
-        // Always make progress, layout height isn't exactly linear in the font size.
-        text_size = shrunk.min(text_size - 0.5).max(MIN_TEXT_SIZE);
-    }
-
-    let surface = ImageSurface::create(cairo::Format::ARgb32, 0, 0)?;
-    let cr = cairo::Context::new(&surface)?;
-    let layout = pangocairo::functions::create_layout(&cr);
-    layout.context().set_round_glyph_positions(false);
-    layout.set_font_description(Some(&font));
+    };
+    let (width, height) = (plan.width, plan.height);
 
     let bold = AttrList::new();
     bold.insert(AttrInt::new_weight(Weight::Bold));
-    layout.set_attributes(Some(&bold));
-    layout.set_text(&heading);
-    let title_size = layout.pixel_size();
 
     let attrs = AttrList::new();
     attrs.insert(AttrString::new_family("Monospace"));
     attrs.insert(AttrColor::new_background(12000, 12000, 12000));
-
-    layout.set_attributes(Some(&attrs));
-    let key_sizes = strings
-        .iter()
-        .map(|(key, _)| {
-            layout.set_text(key);
-            layout.pixel_size()
-        })
-        .collect::<Vec<_>>();
-
-    layout.set_attributes(None);
-    let action_sizes = strings
-        .iter()
-        .map(|(_, action)| {
-            layout.set_markup(action);
-            layout.pixel_size()
-        })
-        .collect::<Vec<_>>();
-
-    let key_width = key_sizes.iter().map(|(w, _)| w).max().unwrap();
-    let action_width = action_sizes.iter().map(|(w, _)| w).max().unwrap();
-    let mut width = key_width + padding + action_width;
-
-    let mut height = zip(&key_sizes, &action_sizes)
-        .map(|((_, key_h), (_, act_h))| max(key_h, act_h))
-        .sum::<i32>()
-        + (key_sizes.len() - 1) as i32 * line_interval
-        + title_size.1
-        + padding;
-
-    width += padding * 2;
-    height += padding * 2;
 
     let surface = ImageSurface::create(cairo::Format::ARgb32, width, height)?;
     let cr = cairo::Context::new(&surface)?;
     cr.set_source_rgb(0.1, 0.1, 0.1);
     cr.paint()?;
 
-    cr.move_to(padding.into(), padding.into());
     let layout = pangocairo::functions::create_layout(&cr);
     layout.context().set_round_glyph_positions(false);
     layout.set_font_description(Some(&font));
@@ -519,31 +517,35 @@ fn render(
     layout.set_text(&heading);
     pangocairo::functions::show_layout(&cr, &layout);
 
-    cr.move_to(padding.into(), (padding + title_size.1 + padding).into());
+    let top = padding + title_size.1 + padding;
+    let mut x = padding;
+    for (c, column) in plan.columns(strings.len()).enumerate() {
+        let key_width = plan.key_widths[c];
+        let mut y = top;
+        for i in column {
+            let (key, action) = &strings[i];
+            let (key_size, action_size) = sizes[i];
 
-    for ((key, action), ((_, key_h), (_, act_h))) in zip(&strings, zip(&key_sizes, &action_sizes)) {
-        layout.set_attributes(Some(&attrs));
-        layout.set_text(key);
-        pangocairo::functions::show_layout(&cr, &layout);
+            cr.move_to(x.into(), y.into());
+            layout.set_attributes(Some(&attrs));
+            layout.set_text(key);
+            pangocairo::functions::show_layout(&cr, &layout);
 
-        cr.rel_move_to((key_width + padding).into(), 0.);
+            cr.move_to((x + key_width + padding).into(), y.into());
+            let (attrs, text) = match pango::parse_markup(action, '\0') {
+                Ok((attrs, text, _accel)) => (Some(attrs), text),
+                Err(err) => {
+                    warn!("error parsing markup for key {key}: {err}");
+                    (None, action.into())
+                }
+            };
+            layout.set_attributes(attrs.as_ref());
+            layout.set_text(&text);
+            pangocairo::functions::show_layout(&cr, &layout);
 
-        let (attrs, text) = match pango::parse_markup(action, '\0') {
-            Ok((attrs, text, _accel)) => (Some(attrs), text),
-            Err(err) => {
-                warn!("error parsing markup for key {key}: {err}");
-                (None, action.into())
-            }
-        };
-
-        layout.set_attributes(attrs.as_ref());
-        layout.set_text(&text);
-        pangocairo::functions::show_layout(&cr, &layout);
-
-        cr.rel_move_to(
-            (-(key_width + padding)).into(),
-            (max(key_h, act_h) + line_interval).into(),
-        );
+            y += max(key_size.1, action_size.1) + line_interval;
+        }
+        x += plan.column_width(c) + column_gap;
     }
 
     cr.move_to(0., 0.);
@@ -570,7 +572,7 @@ fn render(
     )?;
 
     Ok(RenderedOverlay {
-        fit_height: output_height,
+        fit_size: output_size,
         buffer: Some(buffer),
     })
 }
@@ -966,6 +968,111 @@ mod tests {
     }
 
     #[test]
+    fn custom_titled_binds_come_first() {
+        let config = Config::parse_mem(
+            r#"
+            binds {
+                Mod+Shift+Slash { show-hotkey-overlay; }
+                Mod+Q { close-window; }
+                Mod+X hotkey-overlay-title="Close window" { close-window; }
+                Mod+T hotkey-overlay-title="Terminal" { spawn "term"; }
+                Mod+Left { focus-column-left; }
+            }
+            "#,
+        )
+        .unwrap();
+        let titles = rows(&config, None)
+            .into_iter()
+            .map(|(_, title)| title)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            &titles[..4],
+            [
+                "Show Important Hotkeys",
+                "Close window",
+                "Terminal",
+                "Exit niri",
+            ]
+        );
+        // Close is listed once, under its custom title, not again in the stock list.
+        assert_eq!(titles.iter().filter(|t| t.contains("Close")).count(), 1);
+        assert!(titles.contains(&String::from("Focus Column to the Left")));
+    }
+
+    fn rows_of(n: usize) -> Vec<(Size, Size)> {
+        vec![((100, 20), (300, 20)); n]
+    }
+
+    #[test]
+    fn short_list_uses_one_column() {
+        let plan = plan_columns(&rows_of(5), (200, 30), 8, 2, 32, (1000, 1000)).unwrap();
+        assert_eq!(plan.rows_per_column, 5);
+        assert_eq!(plan.key_widths.len(), 1);
+        assert_eq!(plan.width, 100 + 8 + 300 + 16);
+        // Title, padding, 5 rows with 4 gaps, padding top and bottom.
+        assert_eq!(plan.height, 30 + 8 + 5 * 20 + 4 * 2 + 16);
+    }
+
+    #[test]
+    fn tall_list_splits_into_columns() {
+        // 40 rows need 40 * 22 = 880 px in one column; only ~500 fit.
+        let plan = plan_columns(&rows_of(40), (200, 30), 8, 2, 32, (2000, 500)).unwrap();
+        assert_eq!(plan.rows_per_column, 20);
+        assert_eq!(plan.key_widths.len(), 2);
+        assert!(plan.height <= 500);
+        assert_eq!(plan.width, 2 * (100 + 8 + 300) + 32 + 16);
+        let columns = plan.columns(40).collect::<Vec<_>>();
+        assert_eq!(columns, [0..20, 20..40]);
+    }
+
+    #[test]
+    fn uneven_columns_keep_list_order() {
+        let plan = plan_columns(&rows_of(7), (10, 10), 0, 0, 0, (10_000, 70)).unwrap();
+        let columns = plan.columns(7).collect::<Vec<_>>();
+        assert_eq!(columns, [0..3, 3..6, 6..7]);
+    }
+
+    #[test]
+    fn a_narrower_plan_with_more_columns_is_found() {
+        // Rows 21 to 40 have long descriptions. Two columns put a long one in each and come out
+        // too wide; three keep them together in the middle column and fit.
+        let mut sizes = vec![((50, 20), (50, 20)); 60];
+        for row in &mut sizes[20..40] {
+            row.1 = (500, 20);
+        }
+        let plan = plan_columns(&sizes, (200, 30), 8, 2, 32, (1000, 1072)).unwrap();
+        assert_eq!(plan.key_widths.len(), 3);
+        assert!(plan.width <= 1000);
+    }
+
+    #[test]
+    fn hide_not_bound_hides_an_unbound_overlay_key() {
+        let config = Config::parse_mem(
+            r#"
+            hotkey-overlay {
+                hide-not-bound
+            }
+            binds {
+                Mod+Q { close-window; }
+            }
+            "#,
+        )
+        .unwrap();
+        let actions = collect_actions(&config);
+        assert!(!actions.contains(&&Action::ShowHotkeyOverlay));
+        assert!(actions.contains(&&Action::CloseWindow));
+    }
+
+    #[test]
+    fn too_wide_for_columns_needs_smaller_text() {
+        // Two columns would fit the height but not the width.
+        assert_eq!(
+            plan_columns(&rows_of(40), (200, 30), 8, 2, 32, (600, 500)),
+            None
+        );
+    }
+
+    #[test]
     fn test_format_bind() {
         // Not bound.
         assert_snapshot!(check("", Action::Screenshot(true, None)), @" (not bound) : Take a Screenshot");
@@ -1054,14 +1161,14 @@ mod tests {
     }
 }
 
-/// Height in physical pixels of the overlay contents (without the border) at the given font.
-fn measure_height(
+type Size = (i32, i32);
+
+/// Pixel sizes of the heading and of each row's key and description at the given font.
+fn measure(
     font: &FontDescription,
     heading: &str,
     strings: &[(String, String)],
-    padding: i32,
-    line_interval: i32,
-) -> anyhow::Result<i32> {
+) -> anyhow::Result<(Size, Vec<(Size, Size)>)> {
     let surface = ImageSurface::create(cairo::Format::ARgb32, 0, 0)?;
     let cr = cairo::Context::new(&surface)?;
     let layout = pangocairo::functions::create_layout(&cr);
@@ -1072,21 +1179,102 @@ fn measure_height(
     bold.insert(AttrInt::new_weight(Weight::Bold));
     layout.set_attributes(Some(&bold));
     layout.set_text(heading);
-    let mut height = layout.pixel_size().1 + padding * 3;
+    let title = layout.pixel_size();
 
     let mono = AttrList::new();
     mono.insert(AttrString::new_family("Monospace"));
-    for (i, (key, action)) in strings.iter().enumerate() {
-        layout.set_attributes(Some(&mono));
-        layout.set_text(key);
-        let key_h = layout.pixel_size().1;
-        layout.set_attributes(None);
-        layout.set_markup(action);
-        let act_h = layout.pixel_size().1;
-        height += max(key_h, act_h);
-        if i > 0 {
-            height += line_interval;
+    let sizes = strings
+        .iter()
+        .map(|(key, action)| {
+            layout.set_attributes(Some(&mono));
+            layout.set_text(key);
+            let key = layout.pixel_size();
+            layout.set_attributes(None);
+            layout.set_markup(action);
+            (key, layout.pixel_size())
+        })
+        .collect();
+    Ok((title, sizes))
+}
+
+/// How the rows are split into columns, and the overlay's size in physical pixels.
+#[derive(Debug, PartialEq)]
+struct ColumnPlan {
+    rows_per_column: usize,
+    /// Width of the key part of each column.
+    key_widths: Vec<i32>,
+    /// Width of the description part of each column.
+    action_widths: Vec<i32>,
+    padding: i32,
+    width: i32,
+    height: i32,
+}
+
+impl ColumnPlan {
+    /// The row indices in each column. Rows run down the first column, then the next, so the
+    /// reading order is the list order.
+    fn columns(&self, rows: usize) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+        let per = self.rows_per_column;
+        (0..rows)
+            .step_by(per)
+            .map(move |start| start..(start + per).min(rows))
+    }
+
+    /// Width of column `c`: its keys, a gap, and its descriptions.
+    fn column_width(&self, c: usize) -> i32 {
+        self.key_widths[c] + self.padding + self.action_widths[c]
+    }
+}
+
+/// Picks the fewest columns that make the overlay fit in `limit` (width, height). Returns `None`
+/// if no number of columns fits, which means the text has to get smaller.
+fn plan_columns(
+    sizes: &[(Size, Size)],
+    title: Size,
+    padding: i32,
+    line_interval: i32,
+    column_gap: i32,
+    limit: Size,
+) -> Option<ColumnPlan> {
+    let count = sizes.len().max(1);
+    let mut last_per = 0;
+    for columns in 1..=count {
+        let per = count.div_ceil(columns);
+        if per == last_per {
+            continue;
+        }
+        last_per = per;
+
+        let mut key_widths = Vec::new();
+        let mut action_widths = Vec::new();
+        let mut body_height = 0;
+        for chunk in sizes.chunks(per) {
+            key_widths.push(chunk.iter().map(|(k, _)| k.0).max().unwrap_or(0));
+            action_widths.push(chunk.iter().map(|(_, a)| a.0).max().unwrap_or(0));
+            let h = chunk.iter().map(|(k, a)| max(k.1, a.1)).sum::<i32>()
+                + (chunk.len() as i32 - 1) * line_interval;
+            body_height = max(body_height, h);
+        }
+
+        let body_width = zip(&key_widths, &action_widths)
+            .map(|(k, a)| k + padding + a)
+            .sum::<i32>()
+            + (key_widths.len() as i32 - 1).max(0) * column_gap;
+        let width = max(body_width, title.0) + padding * 2;
+        let height = title.1 + padding + body_height + padding * 2;
+
+        // Too wide is not the end: more columns can group the long descriptions together and
+        // come out narrower.
+        if height <= limit.1 && width <= limit.0 {
+            return Some(ColumnPlan {
+                rows_per_column: per,
+                key_widths,
+                action_widths,
+                padding,
+                width,
+                height,
+            });
         }
     }
-    Ok(height)
+    None
 }
