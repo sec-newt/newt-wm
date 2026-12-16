@@ -15,6 +15,7 @@ mod minimize;
 mod modes;
 mod notice;
 mod overlays;
+mod pointer_trail;
 mod remove_output;
 mod scratchpad;
 mod screen_filter;

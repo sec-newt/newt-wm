@@ -2374,6 +2374,11 @@ impl State {
                 self.niri.focus_highlight.disabled = !self.niri.focus_highlight.disabled;
                 self.niri.queue_redraw_all();
             }
+            Action::TogglePointerTrail => {
+                self.niri.pointer_trail.disabled = !self.niri.pointer_trail.disabled;
+                self.niri.pointer_trail.clear();
+                self.niri.queue_redraw_all();
+            }
             Action::LocatePointer => {
                 if !self.niri.pointer_visibility.is_visible() {
                     self.niri.pointer_visibility = PointerVisibility::Visible;

@@ -357,6 +357,83 @@ impl MergeWith<FocusHighlightPart> for FocusHighlight {
     }
 }
 
+/// A glowing trail behind the pointer while it moves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointerTrail {
+    pub off: bool,
+    pub style: PointerTrailStyle,
+    /// Color at the pointer.
+    pub color: Color,
+    /// Color the trail fades into at its far end.
+    pub tail_color: Color,
+    /// Thickness at the pointer, in logical pixels.
+    pub width: f64,
+    /// How long a point of the trail stays before it is gone, in milliseconds. `None` uses the
+    /// style's own length.
+    pub length_ms: Option<u32>,
+}
+
+impl Default for PointerTrail {
+    fn default() -> Self {
+        Self {
+            off: false,
+            style: PointerTrailStyle::Comet,
+            color: Color::from_rgba8_unpremul(0x00, 0xf0, 0xff, 0xff),
+            tail_color: Color::from_rgba8_unpremul(0xff, 0x2b, 0xd6, 0xff),
+            width: 9.,
+            length_ms: None,
+        }
+    }
+}
+
+impl PointerTrail {
+    /// How long the trail lasts, in milliseconds.
+    pub fn length_ms(&self) -> u32 {
+        self.length_ms.unwrap_or(match self.style {
+            PointerTrailStyle::Comet => 320,
+            PointerTrailStyle::Ribbon => 500,
+            PointerTrailStyle::LightCycle => 600,
+        })
+    }
+}
+
+#[derive(knuffel::DecodeScalar, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PointerTrailStyle {
+    /// Thick at the pointer, tapering to nothing.
+    #[default]
+    Comet,
+    /// The same width end to end, following the exact path.
+    Ribbon,
+    /// Straight runs and square turns, like a light-cycle wall.
+    LightCycle,
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
+pub struct PointerTrailPart {
+    #[knuffel(child)]
+    pub off: Option<Flag>,
+    #[knuffel(child, unwrap(argument))]
+    pub style: Option<PointerTrailStyle>,
+    #[knuffel(child)]
+    pub color: Option<Color>,
+    #[knuffel(child)]
+    pub tail_color: Option<Color>,
+    #[knuffel(child, unwrap(argument))]
+    pub width: Option<FloatOrInt<1, 64>>,
+    #[knuffel(child, unwrap(argument))]
+    pub length_ms: Option<u32>,
+}
+
+impl MergeWith<PointerTrailPart> for PointerTrail {
+    fn merge_with(&mut self, part: &PointerTrailPart) {
+        merge!((self, part), off, width);
+        merge_clone!((self, part), style, color, tail_color);
+        if let Some(ms) = part.length_ms {
+            self.length_ms = Some(ms.clamp(50, 5000));
+        }
+    }
+}
+
 /// Newt Notice: attention badges drawn under the pointer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Notice {

@@ -99,6 +99,7 @@ pub struct Config {
     pub zoom: Zoom,
     pub locate_pointer: LocatePointer,
     pub focus_highlight: FocusHighlight,
+    pub pointer_trail: PointerTrail,
     pub minimize: Minimize,
     pub screen_filter: ScreenFilter,
     pub speech: Speech,
@@ -232,6 +233,7 @@ where
                 "zoom" => m_merge!(zoom),
                 "locate-pointer" => m_merge!(locate_pointer),
                 "focus-highlight" => m_merge!(focus_highlight),
+                "pointer-trail" => m_merge!(pointer_trail),
                 "minimize" => m_merge!(minimize),
                 "screen-filter" => m_merge!(screen_filter),
                 "speech" => m_merge!(speech),
@@ -918,6 +920,64 @@ mod tests {
             Color::from_rgba8_unpremul(255, 0, 0, 255)
         );
         assert!(Config::parse_mem("locate-pointer { size 10; }").is_err());
+    }
+
+    #[test]
+    fn parse_pointer_trail() {
+        let c = Config::parse_mem(
+            r##"
+            pointer-trail {
+                style "light-cycle"
+                color "#00ff00"
+                tail-color "#0000ff"
+                width 4
+                length-ms 800
+            }
+            "##,
+        )
+        .unwrap();
+        let t = c.pointer_trail;
+        assert!(!t.off);
+        assert_eq!(t.style, PointerTrailStyle::LightCycle);
+        assert_eq!(t.color, Color::from_rgba8_unpremul(0, 255, 0, 255));
+        assert_eq!(t.tail_color, Color::from_rgba8_unpremul(0, 0, 255, 255));
+        assert_eq!(t.width, 4.);
+        assert_eq!(t.length_ms(), 800);
+
+        let c = Config::parse_mem(
+            "pointer-trail {
+ off
+}",
+        )
+        .unwrap();
+        assert!(c.pointer_trail.off);
+        assert_eq!(c.pointer_trail.length_ms(), 320);
+        let c = Config::parse_mem(
+            "pointer-trail {
+ style \"ribbon\"
+}",
+        )
+        .unwrap();
+        assert_eq!(c.pointer_trail.length_ms(), 500);
+        let c = Config::parse_mem(
+            "pointer-trail {
+ length-ms 1
+}",
+        )
+        .unwrap();
+        assert_eq!(c.pointer_trail.length_ms(), 50);
+        assert!(Config::parse_mem(
+            "pointer-trail {
+ width 0
+}"
+        )
+        .is_err());
+        assert!(Config::parse_mem(
+            "pointer-trail {
+ style \"snake\"
+}"
+        )
+        .is_err());
     }
 
     #[test]
@@ -2176,6 +2236,24 @@ mod tests {
                 only_when_zoomed: false,
                 keyboard_only: false,
                 zoom_follow: true,
+            },
+            pointer_trail: PointerTrail {
+                off: false,
+                style: Comet,
+                color: Color {
+                    r: 0.0,
+                    g: 0.9411765,
+                    b: 1.0,
+                    a: 1.0,
+                },
+                tail_color: Color {
+                    r: 1.0,
+                    g: 0.16862746,
+                    b: 0.8392157,
+                    a: 1.0,
+                },
+                width: 9.0,
+                length_ms: None,
             },
             minimize: Minimize {
                 restore_to_original_workspace: false,
