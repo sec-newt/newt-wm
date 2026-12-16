@@ -38,6 +38,8 @@ pub struct FocusHighlight {
     target: Option<Target>,
     /// Turned off with `toggle-focus-highlight`.
     pub disabled: bool,
+    /// Hidden because the pointer moved (`keyboard-only`); stays hidden until focus moves.
+    pub hidden_by_pointer: bool,
     // Kept between frames so an unchanged highlight causes no damage.
     border: RefCell<BorderRenderElement>,
     fill: RefCell<SolidColorBuffer>,
@@ -48,6 +50,7 @@ impl FocusHighlight {
         Self {
             target: None,
             disabled: false,
+            hidden_by_pointer: false,
             border: RefCell::new(BorderRenderElement::empty()),
             fill: RefCell::new(SolidColorBuffer::default()),
         }

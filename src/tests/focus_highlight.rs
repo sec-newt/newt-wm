@@ -25,6 +25,7 @@ fn highlight(id: Option<u64>, no_follow: bool) -> Action {
         rect: (600, 300, 120, 30),
         no_follow,
         from_geometry: false,
+        refresh: false,
     }
 }
 
@@ -85,11 +86,61 @@ fn gtk4_rects_count_from_the_geometry() {
             rect: (600, 300, 120, 30),
             no_follow: true,
             from_geometry: true,
+            refresh: false,
         },
         false,
     );
     let target = f.niri().focus_highlight.target().unwrap();
     assert_eq!(target.rect.loc, Point::from((620., 320.)));
+}
+
+#[test]
+fn refresh_keeps_a_pointer_hidden_highlight_hidden() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 640, 400);
+    f.niri_complete_animations();
+    let id = focused_id(&mut f);
+    let refresh = |id| Action::FocusHighlight {
+        id: Some(id),
+        rect: (600, 340, 120, 30),
+        no_follow: true,
+        from_geometry: false,
+        refresh: true,
+    };
+
+    f.niri_state().do_action(highlight(Some(id), true), false);
+    // What moving the pointer does with `keyboard-only`.
+    f.niri().focus_highlight.set_target(None);
+    f.niri().focus_highlight.hidden_by_pointer = true;
+
+    // The window resized and newt-caret looked again: stays hidden.
+    f.niri_state().do_action(refresh(id), false);
+    assert_eq!(f.niri().focus_highlight.target(), None);
+
+    // Focus moved: shown again, and later refreshes move it.
+    f.niri_state().do_action(highlight(Some(id), true), false);
+    assert!(f.niri().focus_highlight.target().is_some());
+    f.niri_state().do_action(refresh(id), false);
+    let target = f.niri().focus_highlight.target().unwrap();
+    assert_eq!(target.rect.loc, Point::from((600., 340.)));
+}
+
+#[test]
+fn a_clear_for_another_window_is_ignored() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 640, 400);
+    f.niri_complete_animations();
+    let id = focused_id(&mut f);
+
+    f.niri_state().do_action(highlight(Some(id), true), false);
+    f.niri_state()
+        .do_action(Action::FocusHighlightClearFor(id + 1), false);
+    assert!(f.niri().focus_highlight.target().is_some());
+    f.niri_state()
+        .do_action(Action::FocusHighlightClearFor(id), false);
+    assert_eq!(f.niri().focus_highlight.target(), None);
 }
 
 #[test]
@@ -229,12 +280,14 @@ fn ipc_round_trip() {
             height: 4,
             no_follow: true,
             from_geometry: true,
+            refresh: true,
         }),
         C::FocusHighlight {
             id: Some(3),
             rect: (1, 2, 3, 4),
             no_follow: true,
             from_geometry: true,
+            refresh: true,
         }
     );
     assert_eq!(

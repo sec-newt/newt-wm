@@ -323,37 +323,41 @@ async fn follow(
         } else {
             widget.filter(|w| worth_highlighting(*w, window_size))
         };
-        // Looking again found the control where it was: nothing to tell newt-wm.
-        if recheck && outlined.window == Some(id) && outlined.sent == Some(outline) {
-            return Ok(());
-        }
+        // Looking again found the control where it was: nothing to tell newt-wm about the
+        // outline, but the caret is still followed below.
+        let unchanged = recheck && outlined.window == Some(id) && outlined.sent == Some(outline);
         outlined.item = Some(item.clone());
         outlined.window = Some(id);
-        outlined.sent = Some(outline);
-        if in_popup_menu {
-            // Menu items are laid out in their own popup surface, so their window coordinates
-            // don't place them on the window; drop the old outline rather than leave it over
-            // the menu.
-            debug(format_args!("window {id}: focus is in a popup menu"));
-            send(Action::FocusHighlightClear {})?;
-        } else if let Some((x, y, width, height)) = outline {
-            debug(format_args!(
-                "window {id}: focused control at {x},{y} size {width}x{height}"
-            ));
-            send(Action::FocusHighlight {
-                id: Some(id),
-                x,
-                y,
-                width,
-                height,
-                no_follow: caret_offset.is_some(),
-                from_geometry,
-            })?;
-        } else {
-            // Nothing worth outlining (say, a view covering the whole window): don't leave the
-            // previous control's outline behind.
-            debug(format_args!("window {id}: focused widget not outlined"));
-            send(Action::FocusHighlightClear {})?;
+        if !unchanged {
+            // Recorded only once sent, so a failed send is retried on the next look.
+            outlined.sent = None;
+            if in_popup_menu {
+                // Menu items are laid out in their own popup surface, so their window
+                // coordinates don't place them on the window; drop the old outline rather than
+                // leave it over the menu.
+                debug(format_args!("window {id}: focus is in a popup menu"));
+                send(Action::FocusHighlightClear { id: Some(id) })?;
+            } else if let Some((x, y, width, height)) = outline {
+                debug(format_args!(
+                    "window {id}: focused control at {x},{y} size {width}x{height}"
+                ));
+                send(Action::FocusHighlight {
+                    id: Some(id),
+                    x,
+                    y,
+                    width,
+                    height,
+                    no_follow: caret_offset.is_some(),
+                    from_geometry,
+                    refresh: recheck,
+                })?;
+            } else {
+                // Nothing worth outlining (say, a view covering the whole window): don't leave
+                // the previous control's outline behind.
+                debug(format_args!("window {id}: focused widget not outlined"));
+                send(Action::FocusHighlightClear { id: Some(id) })?;
+            }
+            outlined.sent = Some(outline);
         }
     }
     let Some(offset) = caret_offset else {

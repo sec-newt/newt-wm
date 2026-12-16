@@ -75,6 +75,9 @@ niri msg action focus-highlight --id 12 --x 40 --y 96 --width 150 --height 34
 niri msg action focus-highlight-clear
 ```
 
+`focus-highlight-clear --id 12` only removes the outline if it belongs to that window.
+Add `--refresh` to `focus-highlight` for a new look at a control already reported: it moves a visible outline but leaves one hidden by the pointer (`keyboard-only`) hidden.
+
 Add `--no-follow` to draw it without panning the zoom.
 Add `--from-geometry` when the rectangle counts from the window's visible edge rather than its surface; GTK 4 apps report it that way, while GTK 3 and Qt include any shadow the app draws around itself.
 

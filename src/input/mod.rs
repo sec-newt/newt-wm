@@ -2352,9 +2352,18 @@ impl State {
                 rect,
                 no_follow,
                 from_geometry,
-            } => self.focus_highlight(id, rect, no_follow, from_geometry),
+                refresh,
+            } => self.focus_highlight(id, rect, no_follow, from_geometry, refresh),
             Action::FocusHighlightClear => {
+                self.niri.focus_highlight.hidden_by_pointer = false;
                 if self.niri.focus_highlight.set_target(None) {
+                    self.niri.queue_redraw_all();
+                }
+            }
+            Action::FocusHighlightClearFor(id) => {
+                // A late clear from one window must not remove another window's outline.
+                let fh = &mut self.niri.focus_highlight;
+                if fh.target().is_some_and(|t| t.window_id == id) && fh.set_target(None) {
                     self.niri.queue_redraw_all();
                 }
             }
@@ -2740,6 +2749,7 @@ impl State {
         rect: (i32, i32, i32, i32),
         no_follow: bool,
         from_geometry: bool,
+        refresh: bool,
     ) {
         let Some((mapped, _)) = self.niri.layout.focus_with_output() else {
             return;
@@ -2752,6 +2762,11 @@ impl State {
         if !self.niri.keyboard_focus_is_window(mapped) {
             return;
         }
+        // The pointer hid it, and focus hasn't moved since: keep it hidden.
+        if refresh && self.niri.focus_highlight.hidden_by_pointer {
+            return;
+        }
+        self.niri.focus_highlight.hidden_by_pointer = false;
         // Kept relative to the surface, like the toolkits that count from there.
         let (x, y, w, h) = surface_rect(&mapped.window, rect, from_geometry);
         let target = focus_highlight::Target {
@@ -2777,6 +2792,7 @@ impl State {
         if self.niri.config.borrow().focus_highlight.keyboard_only
             && self.niri.focus_highlight.set_target(None)
         {
+            self.niri.focus_highlight.hidden_by_pointer = true;
             self.niri.queue_redraw_all();
         }
     }
@@ -4776,7 +4792,13 @@ fn geometry_to_surface(
     (x, y, w, h): (i32, i32, i32, i32),
     geometry_loc: Point<i32, Logical>,
 ) -> (i32, i32, i32, i32) {
-    (x + geometry_loc.x, y + geometry_loc.y, w, h)
+    // Saturating: the numbers come from other programs over IPC.
+    (
+        x.saturating_add(geometry_loc.x),
+        y.saturating_add(geometry_loc.y),
+        w,
+        h,
+    )
 }
 
 fn should_intercept_key<'a>(
@@ -5666,6 +5688,15 @@ mod tests {
 
     use super::*;
     use crate::animation::Clock;
+
+    #[test]
+    fn huge_rects_do_not_overflow() {
+        let shadow = Point::from((20, 20));
+        assert_eq!(
+            geometry_to_surface((i32::MAX, i32::MAX, 1, 1), shadow),
+            (i32::MAX, i32::MAX, 1, 1)
+        );
+    }
 
     #[test]
     fn gtk4_rects_move_past_the_shadow() {

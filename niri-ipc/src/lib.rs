@@ -987,9 +987,19 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         #[serde(default)]
         from_geometry: bool,
+        /// A new look at a control already reported, not a focus change: move an outline that is
+        /// showing, but leave it hidden if the pointer hid it (`keyboard-only`).
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        refresh: bool,
     },
     /// Remove the focus highlight until the next one arrives.
-    FocusHighlightClear {},
+    FocusHighlightClear {
+        /// Only remove it if it belongs to this window.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        id: Option<u64>,
+    },
     /// Turn the focus highlight off or back on.
     ToggleFocusHighlight {},
     /// Turn the pointer trail off or back on.
