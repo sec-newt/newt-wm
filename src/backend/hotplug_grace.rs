@@ -115,6 +115,17 @@ where
         self.pending.remove(&crtc).map(|p| p.token)
     }
 
+    /// Ends the wait for a monitor with this identity, wherever it was: it just showed up on
+    /// another connector. Returns its CRTC and timer token.
+    pub fn take_identity(&mut self, identity: &str) -> Option<(Crtc, Token)> {
+        let crtc = self
+            .pending
+            .iter()
+            .find(|(_, p)| p.identity == identity)
+            .map(|(c, _)| *c)?;
+        self.pending.remove(&crtc).map(|p| (crtc, p.token))
+    }
+
     /// Removes every entry, returning their CRTCs and timer tokens (device removed or the grace
     /// period turned off).
     pub fn drain(&mut self) -> Vec<(Crtc, Token)> {
@@ -193,6 +204,10 @@ mod tests {
         let mut p = P::default();
         p.park(1, 10, "Dell U2720Q ABC".into(), "t1");
         assert_eq!(p.reconnect(2, 11, "Dell U2720Q ABC").0, Reconnect::New);
+        // The caller then retires the parked entry for the same monitor.
+        assert_eq!(p.take_identity("Dell U2720Q ABC"), Some((1, "t1")));
+        assert!(p.is_empty());
+        assert_eq!(p.take_identity("Dell U2720Q ABC"), None);
     }
 
     #[test]

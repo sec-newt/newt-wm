@@ -1107,21 +1107,41 @@ impl Tty {
             }
         }
 
+        // A monitor still parked under one connector that shows up on another: retire the
+        // parked output now, before names are checked for duplicates below, or the newcomer would
+        // lose its make/model/serial (and the config that matches it).
+        let mut moved = Vec::new();
+        for (_, info) in &added {
+            for (&other, device) in &mut self.devices {
+                if let Some((crtc, token)) =
+                    device.pending_disconnects.take_identity(&info.identity)
+                {
+                    niri.event_loop.remove(token);
+                    moved.push((other, crtc));
+                }
+            }
+        }
+        for (other, crtc) in moved {
+            if other == node {
+                removed.push(crtc);
+            } else {
+                self.connector_disconnected(niri, other, crtc);
+                if let Some(device) = self.devices.get_mut(&other) {
+                    device.known_crtcs.remove(&crtc);
+                }
+            }
+        }
+
         for crtc in &removed {
             self.connector_disconnected(niri, node, *crtc);
         }
 
-        let mut reconnect = false;
         for crtc in resumed {
             if !self.resume_parked_output(niri, node, crtc) {
-                // Re-added below by on_output_config_changed(), which connects every connected
-                // monitor that has no output.
+                // Connected again by the on_output_config_changed() at the end, which connects
+                // every connected monitor that has no output, once names are settled.
                 self.connector_disconnected(niri, node, crtc);
-                reconnect = true;
             }
-        }
-        if reconnect {
-            self.on_output_config_changed(niri);
         }
 
         let Some(device) = self.devices.get_mut(&node) else {
@@ -1710,14 +1730,12 @@ impl Tty {
         }
         surface.compositor.reset_buffers();
 
-        // The screen may have been locked while the monitor was away, and its last frame was
-        // from before. It was blanked when the lock began; if that didn't happen, blank it now,
-        // and if that fails, don't reuse the surface at all.
-        if niri.is_locked() && !surface.parked_blank {
-            if let Err(err) = surface.compositor.clear() {
-                warn!("error blanking returning output while locked, re-adding it: {err:?}");
-                return false;
-            }
+        // Start from a blank CRTC. This drops a page flip submitted before the link went down,
+        // which may never complete and would hold back every new frame. It also keeps the last
+        // frame from before a lock off the screen. If it fails, don't reuse the surface at all.
+        if let Err(err) = surface.compositor.clear() {
+            warn!("error clearing returning output, re-adding it: {err:?}");
+            return false;
         }
         surface.parked_blank = false;
 
@@ -1743,17 +1761,8 @@ impl Tty {
         }
 
         if !niri.monitors_active {
-            // Keep it off, like connector_connected() does for monitors that replug when powered
-            // off.
-            if let Some(surface) = self
-                .devices
-                .get_mut(&node)
-                .and_then(|device| device.surfaces.get_mut(&crtc))
-            {
-                if let Err(err) = surface.compositor.clear() {
-                    warn!("error clearing drm surface: {err:?}");
-                }
-            }
+            // Already cleared above; it stays off, like connector_connected() keeps monitors
+            // that replug when powered off.
             return true;
         }
 
