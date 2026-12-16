@@ -40,6 +40,8 @@ use smithay::desktop::utils::OutputPresentationFeedback;
 use smithay::output::{Mode, Output, OutputModeSource, PhysicalProperties};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{Dispatcher, LoopHandle, RegistrationToken};
+
+use super::hotplug_grace::{PendingDisconnects, Reconnect};
 use smithay::reexports::drm::control::atomic::AtomicModeReq;
 use smithay::reexports::drm::control::dumbbuffer::DumbBuffer;
 use smithay::reexports::drm::control::{
@@ -134,6 +136,9 @@ pub struct OutputDevice {
     drm_scanner: DrmScanner,
     surfaces: HashMap<crtc::Handle, Surface>,
     known_crtcs: HashMap<crtc::Handle, CrtcInfo>,
+    // Outputs whose connector went away, waiting out output-hotplug.reconnect-grace-ms before
+    // they are removed. Their surface and known_crtcs entry stay until then.
+    pending_disconnects: PendingDisconnects<crtc::Handle, connector::Handle, RegistrationToken>,
     // SAFETY: drop after all the objects used with them are dropped.
     // See https://github.com/Smithay/smithay/issues/1102.
     drm: DrmDevice,
@@ -151,6 +156,9 @@ pub struct OutputDevice {
 pub struct CrtcInfo {
     id: OutputId,
     name: OutputName,
+    // Make/model/serial as the monitor reported it, before any duplicate-name unnaming. Used to
+    // recognize the same monitor when it reconnects within the hotplug grace period.
+    identity: String,
 }
 
 impl OutputDevice {
@@ -387,6 +395,9 @@ struct Surface {
     /// Plot name for the presentation misprediction plot.
     presentation_misprediction_plot_name: tracy_client::PlotName,
     sequence_delta_plot_name: tracy_client::PlotName,
+    /// Blanked while its monitor was unplugged and the screen locked, so that the last frame
+    /// from before the lock can't show when the monitor relinks.
+    parked_blank: bool,
 }
 
 pub struct SurfaceDmabufFeedback {
@@ -920,6 +931,7 @@ impl Tty {
             drm_scanner: DrmScanner::new(),
             surfaces: HashMap::new(),
             known_crtcs: HashMap::new(),
+            pending_disconnects: PendingDisconnects::default(),
             drm_lease_state,
             active_leases: Vec::new(),
             non_desktop_connectors: HashSet::new(),
@@ -972,8 +984,13 @@ impl Tty {
             }
         };
 
+        let grace_ms = self.config.borrow().output_hotplug.reconnect_grace_ms;
+
         let mut added = Vec::new();
+        // Identities of monitors that didn't come back to their own parked output.
+        let mut arrived_elsewhere = Vec::new();
         let mut removed = Vec::new();
+        let mut resumed = Vec::new();
         for event in scan_result {
             match event {
                 DrmScanEvent::Connected {
@@ -988,14 +1005,87 @@ impl Tty {
                         name.format_make_model_serial(),
                     );
 
+                    // A monitor coming back within its grace period keeps its output.
+                    let identity = name.format_make_model_serial_or_connector();
+                    let (what, token) =
+                        device
+                            .pending_disconnects
+                            .reconnect(crtc, connector.handle(), &identity);
+                    if let Some(token) = token {
+                        niri.event_loop.remove(token);
+                    }
+                    match what {
+                        Reconnect::Resume => {
+                            debug!("{} came back within the grace period", &name.connector);
+                            resumed.push(crtc);
+                            continue;
+                        }
+                        Reconnect::Replace {
+                            old_crtc,
+                            same_monitor,
+                        } => {
+                            removed.push(old_crtc);
+                            if !same_monitor {
+                                arrived_elsewhere.push(identity.clone());
+                            }
+                        }
+                        Reconnect::New => arrived_elsewhere.push(identity.clone()),
+                    }
+
+                    // Another monitor still parked on the CRTC this one got: remove its output now.
+                    if let Some(token) = device.pending_disconnects.take(crtc) {
+                        niri.event_loop.remove(token);
+                        removed.push(crtc);
+                    }
+
                     // Assign an id to this crtc.
                     let id = OutputId::next();
-                    added.push((crtc, CrtcInfo { id, name }));
+                    added.push((crtc, CrtcInfo { id, name, identity }));
                 }
                 DrmScanEvent::Disconnected {
-                    crtc: Some(crtc), ..
+                    connector,
+                    crtc: Some(crtc),
                 } => {
-                    removed.push(crtc);
+                    // Park the disconnect of an enabled output instead of removing it right away,
+                    // so a monitor that drops and comes straight back (KVMs, monitors that replug
+                    // when powered off) doesn't remove and re-add the output every time.
+                    let identity = device
+                        .known_crtcs
+                        .get(&crtc)
+                        .map(|info| info.identity.clone());
+                    if let (true, Some(identity)) = (
+                        grace_ms > 0 && device.surfaces.contains_key(&crtc),
+                        identity,
+                    ) {
+                        debug!(
+                            "connector {:?} disconnected, waiting {grace_ms} ms before removing it",
+                            connector.handle()
+                        );
+                        let timer =
+                            Timer::from_duration(Duration::from_millis(u64::from(grace_ms)));
+                        let token = niri
+                            .event_loop
+                            .insert_source(timer, move |_, _, state| {
+                                state.backend.tty().on_disconnect_grace_expired(
+                                    &mut state.niri,
+                                    node,
+                                    crtc,
+                                );
+                                TimeoutAction::Drop
+                            })
+                            .unwrap();
+                        let old = device.pending_disconnects.park(
+                            crtc,
+                            connector.handle(),
+                            identity,
+                            token,
+                        );
+                        if let Some(old) = old {
+                            niri.event_loop.remove(old);
+                        }
+                    } else {
+                        removed.push(crtc);
+                    }
                 }
                 // Emitted when the list of connector modes changes at runtime.
                 //
@@ -1027,8 +1117,41 @@ impl Tty {
             }
         }
 
+        // A monitor still parked under one connector that shows up on another: retire the
+        // parked output now, before names are checked for duplicates below, or the newcomer would
+        // lose its make/model/serial (and the config that matches it).
+        // Only for monitors that didn't just reclaim their own parked output, and every parked
+        // entry with the identity: identical monitors without serials share one.
+        let mut moved = Vec::new();
+        for identity in &arrived_elsewhere {
+            for (&other, device) in &mut self.devices {
+                while let Some((crtc, token)) = device.pending_disconnects.take_identity(identity) {
+                    niri.event_loop.remove(token);
+                    moved.push((other, crtc));
+                }
+            }
+        }
+        for (other, crtc) in moved {
+            if other == node {
+                removed.push(crtc);
+            } else {
+                self.connector_disconnected(niri, other, crtc);
+                if let Some(device) = self.devices.get_mut(&other) {
+                    device.known_crtcs.remove(&crtc);
+                }
+            }
+        }
+
         for crtc in &removed {
             self.connector_disconnected(niri, node, *crtc);
+        }
+
+        for crtc in resumed {
+            if !self.resume_parked_output(niri, node, crtc) {
+                // Connected again by the on_output_config_changed() at the end, which connects
+                // every connected monitor that has no output, once names are settled.
+                self.connector_disconnected(niri, node, crtc);
+            }
         }
 
         let Some(device) = self.devices.get_mut(&node) else {
@@ -1139,11 +1262,16 @@ impl Tty {
             return;
         };
 
-        let crtcs: Vec<_> = device
+        let mut crtcs: Vec<_> = device
             .drm_scanner
             .crtcs()
             .map(|(_info, crtc)| crtc)
             .collect();
+        // Outputs still in their grace period are no longer in the scanner.
+        for (crtc, token) in device.pending_disconnects.drain() {
+            niri.event_loop.remove(token);
+            crtcs.push(crtc);
+        }
 
         for crtc in crtcs {
             self.connector_disconnected(niri, node, crtc);
@@ -1538,6 +1666,7 @@ impl Tty {
             time_since_presentation_plot_name,
             presentation_misprediction_plot_name,
             sequence_delta_plot_name,
+            parked_blank: false,
         };
 
         let res = device.surfaces.insert(crtc, surface);
@@ -1556,6 +1685,101 @@ impl Tty {
         }
 
         Ok(())
+    }
+
+    /// Whether the output's monitor is unplugged, waiting out its grace period, and blanked, so
+    /// nothing from before can show when it relinks.
+    pub fn is_output_parked_and_blank(&self, output: &Output) -> bool {
+        let Some(tty_state) = output.user_data().get::<TtyOutputState>() else {
+            return false;
+        };
+        self.devices.get(&tty_state.node).is_some_and(|device| {
+            device.pending_disconnects.contains(&tty_state.crtc)
+                && device
+                    .surfaces
+                    .get(&tty_state.crtc)
+                    .is_some_and(|surface| surface.parked_blank)
+        })
+    }
+
+    /// The grace period for a disconnected output ran out: remove it for real.
+    fn on_disconnect_grace_expired(&mut self, niri: &mut Niri, node: DrmNode, crtc: crtc::Handle) {
+        let Some(device) = self.devices.get_mut(&node) else {
+            return;
+        };
+        if device.pending_disconnects.take(crtc).is_none() {
+            return;
+        }
+
+        debug!("grace period ended for crtc {crtc:?}, removing the output");
+        self.connector_disconnected(niri, node, crtc);
+        if let Some(device) = self.devices.get_mut(&node) {
+            device.known_crtcs.remove(&crtc);
+        }
+
+        // Connects anything that should take over and refreshes the IPC outputs.
+        self.on_output_config_changed(niri);
+    }
+
+    /// A parked output's monitor came back on the same CRTC: pick up where it left off.
+    ///
+    /// Returns false if it can't safely carry on; the caller then removes the output and connects
+    /// the monitor afresh.
+    fn resume_parked_output(&mut self, niri: &mut Niri, node: DrmNode, crtc: crtc::Handle) -> bool {
+        let Some(surface) = self
+            .devices
+            .get_mut(&node)
+            .and_then(|device| device.surfaces.get_mut(&crtc))
+        else {
+            return true;
+        };
+
+        // The link went down, so don't trust the cached CRTC state. Same as on session resume.
+        if let Err(err) = surface.compositor.reset_state() {
+            warn!("error resetting DrmCompositor state: {err:?}");
+        }
+        surface.compositor.reset_buffers();
+
+        // Start from a blank CRTC. This drops a page flip submitted before the link went down,
+        // which may never complete and would hold back every new frame. It also keeps the last
+        // frame from before a lock off the screen. If it fails, don't reuse the surface at all.
+        if let Err(err) = surface.compositor.clear() {
+            warn!("error clearing returning output, re-adding it: {err:?}");
+            return false;
+        }
+        surface.parked_blank = false;
+
+        let output = niri
+            .global_space
+            .outputs()
+            .find(|output| {
+                let tty_state: &TtyOutputState = output.user_data().get().unwrap();
+                tty_state.node == node && tty_state.crtc == crtc
+            })
+            .cloned();
+
+        // A page flip submitted before the link dropped may never complete; don't keep waiting
+        // for it.
+        if let Some(state) = output.as_ref().and_then(|o| niri.output_state.get_mut(o)) {
+            match mem::take(&mut state.redraw_state) {
+                RedrawState::WaitingForEstimatedVBlank(token)
+                | RedrawState::WaitingForEstimatedVBlankAndQueued(token) => {
+                    niri.event_loop.remove(token);
+                }
+                RedrawState::Idle | RedrawState::Queued | RedrawState::WaitingForVBlank { .. } => {}
+            }
+        }
+
+        if !niri.monitors_active {
+            // Already cleared above; it stays off, like connector_connected() keeps monitors
+            // that replug when powered off.
+            return true;
+        }
+
+        if let Some(output) = output {
+            niri.queue_redraw(&output);
+        }
+        true
     }
 
     fn connector_disconnected(&mut self, niri: &mut Niri, node: DrmNode, crtc: crtc::Handle) {
@@ -1863,6 +2087,19 @@ impl Tty {
         };
 
         span.emit_text(&surface.name.connector);
+
+        // Its monitor is unplugged for now; there is nothing to show it on. When it relinks, the
+        // CRTC scans out its last frame before we hear about it, so blank it before the lock may
+        // count it as safe.
+        if device.pending_disconnects.contains(&tty_state.crtc) {
+            if niri.is_locked() && !surface.parked_blank {
+                match surface.compositor.clear() {
+                    Ok(()) => surface.parked_blank = true,
+                    Err(err) => warn!("error blanking unplugged output for the lock: {err:?}"),
+                }
+            }
+            return rv;
+        }
 
         if !device.drm.is_active() {
             // This branch hits any time we try to render while the user had switched to a
@@ -2355,6 +2592,15 @@ impl Tty {
                         return true;
                     }
                 }
+                // An external monitor in its grace period still counts, so that a flapping
+                // monitor doesn't turn the panel on and off again.
+                for (crtc, surface) in &device.surfaces {
+                    if device.pending_disconnects.contains(crtc)
+                        && !is_laptop_panel(&surface.name.connector)
+                    {
+                        return true;
+                    }
+                }
             }
         }
 
@@ -2371,6 +2617,24 @@ impl Tty {
         }
         self.update_output_config_on_resume = false;
 
+        // The grace period was turned off: outputs still waiting it out are removed now.
+        if self.config.borrow().output_hotplug.reconnect_grace_ms == 0 {
+            let mut expired = Vec::new();
+            for (&node, device) in &mut self.devices {
+                for (crtc, token) in device.pending_disconnects.drain() {
+                    niri.event_loop.remove(token);
+                    expired.push((node, crtc));
+                }
+            }
+            for (node, crtc) in expired {
+                debug!("grace period turned off, removing the output on crtc {crtc:?}");
+                self.connector_disconnected(niri, node, crtc);
+                if let Some(device) = self.devices.get_mut(&node) {
+                    device.known_crtcs.remove(&crtc);
+                }
+            }
+        }
+
         // Figure out if we should disable laptop panels.
         let disable_laptop_panels = self.should_disable_laptop_panels(niri.is_lid_closed);
         let should_disable = |connector: &str| disable_laptop_panels && is_laptop_panel(connector);
@@ -2380,6 +2644,12 @@ impl Tty {
 
         for (&node, device) in &mut self.devices {
             for (&crtc, surface) in device.surfaces.iter_mut() {
+                // Its connector is gone for now; it either comes back as it was or is removed
+                // when the grace period ends.
+                if device.pending_disconnects.contains(&crtc) {
+                    continue;
+                }
+
                 let config = self
                     .config
                     .borrow()

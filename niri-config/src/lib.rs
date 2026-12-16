@@ -39,6 +39,7 @@ pub mod input;
 pub mod layer_rule;
 pub mod layout;
 pub mod minimize;
+pub mod output_hotplug;
 pub mod misc;
 pub mod modes;
 pub mod output;
@@ -61,6 +62,7 @@ pub use crate::input::{Input, ModKey, ScrollMethod, TrackLayout, WarpMouseToFocu
 pub use crate::layer_rule::LayerRule;
 pub use crate::layout::*;
 pub use crate::minimize::Minimize;
+pub use crate::output_hotplug::OutputHotplug;
 pub use crate::misc::*;
 pub use crate::modes::Mode;
 pub use crate::output::{Output, OutputName, Outputs, Position, Vrr};
@@ -83,6 +85,7 @@ const RECURSION_LIMIT: u8 = 10;
 pub struct Config {
     pub input: Input,
     pub outputs: Outputs,
+    pub output_hotplug: OutputHotplug,
     pub spawn_at_startup: Vec<SpawnAtStartup>,
     pub spawn_sh_at_startup: Vec<SpawnShAtStartup>,
     pub layout: Layout,
@@ -235,6 +238,7 @@ where
                 "focus-highlight" => m_merge!(focus_highlight),
                 "pointer-trail" => m_merge!(pointer_trail),
                 "minimize" => m_merge!(minimize),
+                "output-hotplug" => m_merge!(output_hotplug),
                 "screen-filter" => m_merge!(screen_filter),
                 "speech" => m_merge!(speech),
                 "overview" => m_merge!(overview),
@@ -1740,6 +1744,9 @@ mod tests {
                     },
                 ],
             ),
+            output_hotplug: OutputHotplug {
+                reconnect_grace_ms: 3000,
+            },
             spawn_at_startup: [
                 SpawnAtStartup {
                     command: [

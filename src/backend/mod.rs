@@ -11,6 +11,7 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use crate::niri::Niri;
 use crate::utils::id::IdCounter;
 
+pub mod hotplug_grace;
 pub mod tty;
 pub use tty::Tty;
 
@@ -93,6 +94,15 @@ impl Backend {
             Backend::Tty(tty) => tty.render(niri, output, target_presentation_time),
             Backend::Winit(winit) => winit.render(niri, output),
             Backend::Headless(headless) => headless.render(niri, output),
+        }
+    }
+
+    /// Whether the output's monitor is unplugged for now, waiting out its hotplug grace period,
+    /// and its screen is blanked, so nothing from before can show when it comes back.
+    pub fn is_output_parked_and_blank(&self, output: &Output) -> bool {
+        match self {
+            Backend::Tty(tty) => tty.is_output_parked_and_blank(output),
+            Backend::Winit(_) | Backend::Headless(_) => false,
         }
     }
 
