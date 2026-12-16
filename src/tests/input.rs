@@ -112,12 +112,17 @@ impl InputBackend for TestInput {
 pub mod evdev {
     pub const ESC: u32 = 1;
     pub const KEY_1: u32 = 2;
+    pub const EQUAL: u32 = 13;
     pub const Q: u32 = 16;
     pub const T: u32 = 20;
+    pub const LEFT_CTRL: u32 = 29;
     pub const LEFT_SHIFT: u32 = 42;
+    pub const LEFT_ALT: u32 = 56;
+    pub const CAPS_LOCK: u32 = 58;
     pub const NUMLOCK: u32 = 69;
     pub const SCROLLLOCK: u32 = 70;
     pub const LEFT: u32 = 105;
+    pub const LEFT_META: u32 = 125;
 }
 
 /// The XKB keycode (evdev code + 8) the compositor sees for an evdev key.

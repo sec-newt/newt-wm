@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Mutex;
@@ -23,14 +23,19 @@ use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
 use crate::utils::{output_size, to_physical_precise_round};
 
 const KEY_NAME: &str = "Enter";
+// Padding and border at the default 14 px text; they grow in step with `hotkey-overlay
+// text-size`.
 const PADDING: i32 = 16;
-const FONT: &str = "sans 14px";
+const FONT: &str = "sans";
+const BASE_TEXT_SIZE: i32 = 14;
 const BORDER: i32 = 8;
 const BACKDROP_COLOR: [f32; 4] = [0., 0., 0., 0.4];
 
 pub struct ExitConfirmDialog {
     state: State,
     buffers: RefCell<HashMap<NotNan<f64>, Option<MemoryBuffer>>>,
+    /// The text size the buffers were rendered at (`hotkey-overlay text-size`).
+    text_size: Cell<u8>,
 
     clock: Clock,
     config: Rc<RefCell<Config>>,
@@ -56,23 +61,34 @@ enum State {
 
 impl ExitConfirmDialog {
     pub fn new(clock: Clock, config: Rc<RefCell<Config>>) -> Self {
-        let buffer = match render(1.) {
-            Ok(x) => Some(x),
-            Err(err) => {
-                warn!("error creating the exit confirm dialog: {err:?}");
-                None
-            }
-        };
-
+        let text_size = config.borrow().hotkey_overlay.text_size;
         Self {
             state: State::Hidden,
-            buffers: RefCell::new(HashMap::from([(NotNan::new(1.).unwrap(), buffer)])),
+            buffers: RefCell::new(fallback_buffers(text_size)),
+            text_size: Cell::new(text_size),
             clock,
             config,
         }
     }
 
+    /// Re-renders at the new size if `hotkey-overlay text-size` changed.
+    fn refresh_text_size(&self) {
+        let text_size = self.config.borrow().hotkey_overlay.text_size;
+        if self.text_size.get() != text_size {
+            let new = fallback_buffers(text_size);
+            let one = NotNan::new(1.).unwrap();
+            // Keep a prompt that works at the old size rather than lose it: without one, the
+            // dialog can't be shown, and a quit would go ahead unconfirmed.
+            if new[&one].is_none() && self.buffers.borrow()[&one].is_some() {
+                return;
+            }
+            self.text_size.set(text_size);
+            *self.buffers.borrow_mut() = new;
+        }
+    }
+
     pub fn can_show(&self) -> bool {
+        self.refresh_text_size();
         let buffers = self.buffers.borrow();
         let fallback = &buffers[&NotNan::new(1.).unwrap()];
         fallback.is_some()
@@ -165,6 +181,8 @@ impl ExitConfirmDialog {
         let scale = output.current_scale().fractional_scale();
         let output_size = output_size(output);
 
+        self.refresh_text_size();
+        let text_size = self.text_size.get();
         let mut buffers = self.buffers.borrow_mut();
         let Some(fallback) = buffers[&NotNan::new(1.).unwrap()].clone() else {
             error!("exit confirm dialog opened without fallback buffer");
@@ -173,7 +191,7 @@ impl ExitConfirmDialog {
 
         let buffer = buffers
             .entry(NotNan::new(scale).unwrap())
-            .or_insert_with(|| render(scale).ok());
+            .or_insert_with(|| render(scale, text_size).ok());
         let buffer = buffer.as_ref().unwrap_or(&fallback);
 
         let size = buffer.logical_size();
@@ -222,15 +240,38 @@ impl ExitConfirmDialog {
     }
 }
 
-fn render(scale: f64) -> anyhow::Result<MemoryBuffer> {
+/// The buffer cache with only the scale-1 fallback, rendered at `text_size`.
+fn fallback_buffers(text_size: u8) -> HashMap<NotNan<f64>, Option<MemoryBuffer>> {
+    let buffer = match render(1., text_size) {
+        Ok(x) => Some(x),
+        Err(err) => {
+            warn!("error creating the exit confirm dialog: {err:?}");
+            None
+        }
+    };
+    HashMap::from([(NotNan::new(1.).unwrap(), buffer)])
+}
+
+/// Padding and border in logical pixels for a text size, keeping their 14 px proportions.
+fn scaled_spacing(text_size: u8) -> (i32, i32) {
+    let grow = |base: i32| (base * i32::from(text_size) + BASE_TEXT_SIZE / 2) / BASE_TEXT_SIZE;
+    // Keep the border even, it's stroked half inside the edge.
+    (grow(PADDING), grow(BORDER / 2) * 2)
+}
+
+fn render(scale: f64, text_size: u8) -> anyhow::Result<MemoryBuffer> {
     let _span = tracy_client::span!("exit_confirm_dialog::render");
 
     let markup = text(true);
 
-    let padding: i32 = to_physical_precise_round(scale, PADDING);
+    let (padding, border) = scaled_spacing(text_size);
+    let padding: i32 = to_physical_precise_round(scale, padding);
 
     let mut font = FontDescription::from_string(FONT);
-    font.set_absolute_size(to_physical_precise_round(scale, font.size()));
+    font.set_absolute_size(to_physical_precise_round(
+        scale,
+        f64::from(text_size) * f64::from(pango::SCALE),
+    ));
 
     let surface = ImageSurface::create(cairo::Format::ARgb32, 0, 0)?;
     let cr = cairo::Context::new(&surface)?;
@@ -266,7 +307,7 @@ fn render(scale: f64) -> anyhow::Result<MemoryBuffer> {
     cr.line_to(0., 0.);
     cr.set_source_rgb(1., 0.3, 0.3);
     // Keep the border width even to avoid blurry edges.
-    cr.set_line_width((f64::from(BORDER) / 2. * scale).round() * 2.);
+    cr.set_line_width((f64::from(border) / 2. * scale).round() * 2.);
     cr.stroke()?;
     drop(cr);
 
@@ -302,4 +343,16 @@ pub fn a11y_node() -> accesskit::Node {
     node.set_description(text(false));
     node.set_modal();
     node
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spacing_follows_text_size() {
+        assert_eq!(scaled_spacing(14), (PADDING, BORDER));
+        assert_eq!(scaled_spacing(36), (41, 20));
+        assert_eq!(scaled_spacing(8), (9, 4));
+    }
 }
