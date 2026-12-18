@@ -5,8 +5,10 @@
 
 mod announcer;
 mod piper;
+mod selection;
 mod speaker;
 mod ssip;
+mod turn;
 
 use std::env;
 use std::fs;
@@ -45,6 +47,13 @@ enum Cmd {
     ToggleFocus,
     /// Speak some text, to test the voice.
     Say { text: Vec<String> },
+    /// Read the highlighted text aloud, or the clipboard if nothing is highlighted. Stops any
+    /// reading already going.
+    ReadSelection {
+        /// Read the clipboard, even when something is highlighted.
+        #[arg(long)]
+        clipboard: bool,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -67,10 +76,34 @@ fn main() -> anyhow::Result<()> {
             say_once(&speech, &text);
             Ok(())
         }
-        Some(Cmd::Stop) => {
-            CommandSpeaker::stop_recorded();
-            if speech.backend == SpeechBackend::SpeechDispatcher {
-                SpeechDispatcher::new(&speech).stop_all()?;
+        // A stop takes a turn too, so a reading still fetching its text stays quiet.
+        Some(Cmd::Stop) => turn::with_turn(|n| {
+            *n += 1;
+            stop_speaking(&speech)
+        }),
+        Some(Cmd::ReadSelection { clipboard }) => {
+            if speech.off {
+                return Ok(());
+            }
+            // Stop first: fetching the selection can be slow, and the old reading should end
+            // the moment the key is pressed. Pressing it again starts over.
+            let turn = turn::with_turn(|n| {
+                *n += 1;
+                stop_speaking(&speech).map(|()| *n)
+            })
+            .context("can't stop the reading before")?;
+            let selection = selection::read(&["wl-paste"], clipboard);
+            let mut speaker = speaker::from_config(&speech);
+            // Speak only if no newer reading or stop came while the text was on its way.
+            let current = turn::with_turn(|n| {
+                let current = *n == turn;
+                if current {
+                    speaker.say(Priority::Message, selection.spoken());
+                }
+                current
+            });
+            if current {
+                speaker.finish();
             }
             Ok(())
         }
@@ -90,6 +123,15 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
     }
+}
+
+/// Stops whatever newt-speak is saying, the daemon's speech included.
+fn stop_speaking(speech: &Speech) -> anyhow::Result<()> {
+    CommandSpeaker::stop_recorded();
+    if speech.backend == SpeechBackend::SpeechDispatcher {
+        SpeechDispatcher::new(speech).stop_all()?;
+    }
+    Ok(())
 }
 
 /// Speaks one sentence and waits until it's handed over, for the one-shot commands.
