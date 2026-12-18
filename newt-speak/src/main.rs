@@ -5,6 +5,7 @@
 
 mod announcer;
 mod piper;
+mod selection;
 mod speaker;
 mod ssip;
 
@@ -45,6 +46,13 @@ enum Cmd {
     ToggleFocus,
     /// Speak some text, to test the voice.
     Say { text: Vec<String> },
+    /// Read the highlighted text aloud, or the clipboard if nothing is highlighted. Stops any
+    /// reading already going.
+    ReadSelection {
+        /// Read the clipboard, even when something is highlighted.
+        #[arg(long)]
+        clipboard: bool,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -67,11 +75,14 @@ fn main() -> anyhow::Result<()> {
             say_once(&speech, &text);
             Ok(())
         }
-        Some(Cmd::Stop) => {
-            CommandSpeaker::stop_recorded();
-            if speech.backend == SpeechBackend::SpeechDispatcher {
-                SpeechDispatcher::new(&speech).stop_all()?;
+        Some(Cmd::Stop) => stop_speaking(&speech),
+        Some(Cmd::ReadSelection { clipboard }) => {
+            let selection = selection::read("wl-paste", clipboard);
+            // Pressing the key again starts over with the new selection.
+            if let Err(err) = stop_speaking(&speech) {
+                eprintln!("newt-speak: can't stop the speech before: {err:#}");
             }
+            say_once(&speech, selection.spoken());
             Ok(())
         }
         Some(Cmd::ToggleFocus) => {
@@ -90,6 +101,15 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
     }
+}
+
+/// Stops whatever newt-speak is saying, the daemon's speech included.
+fn stop_speaking(speech: &Speech) -> anyhow::Result<()> {
+    CommandSpeaker::stop_recorded();
+    if speech.backend == SpeechBackend::SpeechDispatcher {
+        SpeechDispatcher::new(speech).stop_all()?;
+    }
+    Ok(())
 }
 
 /// Speaks one sentence and waits until it's handed over, for the one-shot commands.
