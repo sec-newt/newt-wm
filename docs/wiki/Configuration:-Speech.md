@@ -70,7 +70,7 @@ Bind these with `spawn`, for example in an [A11Y mode](./Configuration:-Modes.md
 - `newt-speak stop` stops speaking at once.
 - `newt-speak toggle-focus` turns focus announcements on or off until the next login. It overrides `announce-focus`.
 - `newt-speak say "text"` speaks any text, useful for testing the voice.
-- `newt-speak read-selection` reads the highlighted text aloud, or the clipboard if nothing is highlighted. It says "Nothing selected" when there is neither. Pressing it again stops the reading and starts over with the new selection, and `newt-speak stop` cuts it off. `--clipboard` reads the clipboard even when something is highlighted. It needs `wl-paste` (the `wl-clipboard` package); without it, it says so.
+- `newt-speak read-selection` reads the highlighted text aloud, or the clipboard if nothing is highlighted. It says "Nothing selected" when there is neither. Pressing it again stops the reading and starts over with the new selection, and `newt-speak stop` cuts it off, even before the text has arrived. It reads at most 100,000 bytes (about two hours), and nothing when `off` is set. `--clipboard` reads the clipboard even when something is highlighted. It needs `wl-paste` (the `wl-clipboard` package); without it, it says so.
 
 ```kdl
 binds {

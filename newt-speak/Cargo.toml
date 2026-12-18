@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+libc = "0.2.185"
 clap.workspace = true
 niri-config = { path = "../niri-config" }
 niri-ipc = { path = "../niri-ipc" }

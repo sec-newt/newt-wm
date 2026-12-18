@@ -8,6 +8,7 @@ mod piper;
 mod selection;
 mod speaker;
 mod ssip;
+mod turn;
 
 use std::env;
 use std::fs;
@@ -75,14 +76,35 @@ fn main() -> anyhow::Result<()> {
             say_once(&speech, &text);
             Ok(())
         }
-        Some(Cmd::Stop) => stop_speaking(&speech),
+        // A stop takes a turn too, so a reading still fetching its text stays quiet.
+        Some(Cmd::Stop) => turn::with_turn(|n| {
+            *n += 1;
+            stop_speaking(&speech)
+        }),
         Some(Cmd::ReadSelection { clipboard }) => {
-            let selection = selection::read("wl-paste", clipboard);
-            // Pressing the key again starts over with the new selection.
-            if let Err(err) = stop_speaking(&speech) {
-                eprintln!("newt-speak: can't stop the speech before: {err:#}");
+            if speech.off {
+                return Ok(());
             }
-            say_once(&speech, selection.spoken());
+            // Stop first: fetching the selection can be slow, and the old reading should end
+            // the moment the key is pressed. Pressing it again starts over.
+            let turn = turn::with_turn(|n| {
+                *n += 1;
+                stop_speaking(&speech).map(|()| *n)
+            })
+            .context("can't stop the reading before")?;
+            let selection = selection::read(&["wl-paste"], clipboard);
+            let mut speaker = speaker::from_config(&speech);
+            // Speak only if no newer reading or stop came while the text was on its way.
+            let current = turn::with_turn(|n| {
+                let current = *n == turn;
+                if current {
+                    speaker.say(Priority::Message, selection.spoken());
+                }
+                current
+            });
+            if current {
+                speaker.finish();
+            }
             Ok(())
         }
         Some(Cmd::ToggleFocus) => {
