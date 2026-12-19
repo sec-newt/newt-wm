@@ -317,7 +317,8 @@ mode "a11y" {
         "3" { notice-jump 3; }
         Shift+N { toggle-notice-sound; }
 
-        R { spawn-sh "~/.config/hypr/scripts/read-selection.sh"; }
+        // Read the highlighted text (else the clipboard) aloud; X stops it.
+        R { spawn "newt-speak" "read-selection"; }
         W { spawn "newt-speak" "window"; }
         X { spawn "newt-speak" "stop"; }
         O { spawn-sh "~/Scripts/Accessibility/sr-read-screen.sh"; }
@@ -331,7 +332,7 @@ mode "a11y" {
     }
 }
 
-// Spoken announcements (newt-speak). The W, X and A keys in A11Y mode above drive it.
+// Spoken announcements (newt-speak). The R, W, X and A keys in A11Y mode above drive it.
 // The Piper backend needs `piper` (or `piper-tts`), `pw-play` (or `aplay`) and a voice: an .onnx
 // file with its .onnx.json in ~/.local/share/piper-voices, or set `piper-voice`. Without Piper,
 // delete the backend line to speak through Speech Dispatcher (voice chosen with `spd-conf`).

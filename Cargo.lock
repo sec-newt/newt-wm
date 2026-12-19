@@ -2264,6 +2264,7 @@ version = "26.4.0"
 dependencies = [
  "anyhow",
  "clap",
+ "libc",
  "niri-config",
  "niri-ipc",
 ]
