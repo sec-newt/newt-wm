@@ -9,6 +9,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::fd::AsRawFd as _;
 use std::path::Path;
+use std::sync::Mutex;
 
 use crate::runtime_dir;
 
@@ -16,14 +17,21 @@ use crate::runtime_dir;
 pub fn with_turn<R>(f: impl FnOnce(&mut u64) -> R) -> R {
     match runtime_dir() {
         Some(dir) => with_turn_at(&dir.join("turn"), f),
-        // Without a runtime directory there is nothing to share; every reading is current.
-        None => f(&mut 0),
+        None => with_fallback(f),
     }
+}
+
+/// Without a turn file there is nothing to share with other commands, but a reading still has
+/// to find its own turn current, so the number lives on in this process.
+fn with_fallback<R>(f: impl FnOnce(&mut u64) -> R) -> R {
+    static FALLBACK: Mutex<u64> = Mutex::new(0);
+    let mut turn = FALLBACK.lock().unwrap_or_else(|e| e.into_inner());
+    f(&mut turn)
 }
 
 pub fn with_turn_at<R>(path: &Path, f: impl FnOnce(&mut u64) -> R) -> R {
     let Some(mut file) = open_locked(path) else {
-        return f(&mut 0);
+        return with_fallback(f);
     };
     let mut content = String::new();
     let _ = file.read_to_string(&mut content);
@@ -82,5 +90,15 @@ mod tests {
         assert!(!with_turn_at(&path, |n| *n == first));
         assert!(with_turn_at(&path, |n| *n == second));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_reading_is_current_without_a_turn_file() {
+        let path = Path::new("/nonexistent/dir/turn");
+        let turn = with_turn_at(path, |n| {
+            *n += 1;
+            *n
+        });
+        assert!(with_turn_at(path, |n| *n == turn));
     }
 }
