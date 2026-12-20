@@ -3996,3 +3996,35 @@ proptest! {
         check_ops_with_options(options, ops);
     }
 }
+
+/// Both monitors dropping at once (KVM flap while powered off), the left one returning first:
+/// workspaces from the right monitor must go back to it when it returns.
+#[test]
+fn workspaces_return_home_after_both_outputs_drop() {
+    let ops = [
+        Op::AddOutput(1),
+        Op::AddOutput(2),
+        Op::FocusOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::FocusOutput(2),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::FocusWorkspaceDown,
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::RemoveOutput(2),
+        Op::RemoveOutput(1),
+        Op::AddOutput(1),
+        Op::AddOutput(2),
+    ];
+    let layout = check_ops(ops);
+
+    for (mon, win) in layout.windows() {
+        let expected = if *win.id() == 0 { "output1" } else { "output2" };
+        assert_eq!(mon.unwrap().output_name(), expected, "window {}", win.id());
+    }
+}

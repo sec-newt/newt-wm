@@ -40,8 +40,6 @@ use smithay::desktop::utils::OutputPresentationFeedback;
 use smithay::output::{Mode, Output, OutputModeSource, PhysicalProperties};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{Dispatcher, LoopHandle, RegistrationToken};
-
-use super::hotplug_grace::{PendingDisconnects, Reconnect};
 use smithay::reexports::drm::control::atomic::AtomicModeReq;
 use smithay::reexports::drm::control::dumbbuffer::DumbBuffer;
 use smithay::reexports::drm::control::{
@@ -63,6 +61,7 @@ use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
 use wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
 use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 
+use super::hotplug_grace::{PendingDisconnects, Reconnect};
 use super::{IpcOutputMap, RenderResult};
 use crate::backend::OutputId;
 use crate::frame_clock::FrameClock;
@@ -1084,6 +1083,17 @@ impl Tty {
                             niri.event_loop.remove(old);
                         }
                     } else {
+                        let why = if grace_ms == 0 {
+                            "grace period off"
+                        } else if !device.surfaces.contains_key(&crtc) {
+                            "output not enabled"
+                        } else {
+                            "crtc missing from known"
+                        };
+                        debug!(
+                            "connector {:?} disconnected, removing it now ({why})",
+                            connector.handle()
+                        );
                         removed.push(crtc);
                     }
                 }
@@ -1166,30 +1176,7 @@ impl Tty {
         }
 
         for (crtc, mut info) in added {
-            // Make/model/serial can match exactly between different physical monitors. This doesn't
-            // happen often, but our Layout does not support such duplicates and will panic.
-            //
-            // As a workaround, search for duplicates, and unname the new connectors if one is
-            // found. Connector names are always unique.
-            let name = &mut info.name;
-            let formatted = name.format_make_model_serial_or_connector();
-            for info in self.devices.values().flat_map(|d| d.known_crtcs.values()) {
-                if info.name.matches(&formatted) {
-                    let connector = mem::take(&mut name.connector);
-                    warn!(
-                        "new connector {connector} duplicates make/model/serial \
-                         of existing connector {}, unnaming",
-                        info.name.connector,
-                    );
-                    *name = OutputName {
-                        connector,
-                        make: None,
-                        model: None,
-                        serial: None,
-                    };
-                    break;
-                }
-            }
+            self.unname_if_duplicate(&mut info.name);
 
             // Insert it right away so next added connector will check against this one too.
             let device = self.devices.get_mut(&node).unwrap();
@@ -1356,6 +1343,32 @@ impl Tty {
         }
     }
 
+    /// Make/model/serial can match exactly between different physical monitors. This doesn't
+    /// happen often, but our Layout does not support such duplicates and will panic.
+    ///
+    /// As a workaround, search for duplicates, and unname the new connector if one is found.
+    /// Connector names are always unique.
+    fn unname_if_duplicate(&self, name: &mut OutputName) {
+        let formatted = name.format_make_model_serial_or_connector();
+        for info in self.devices.values().flat_map(|d| d.known_crtcs.values()) {
+            if info.name.matches(&formatted) {
+                let connector = mem::take(&mut name.connector);
+                warn!(
+                    "new connector {connector} duplicates make/model/serial \
+                     of existing connector {}, unnaming",
+                    info.name.connector,
+                );
+                *name = OutputName {
+                    connector,
+                    make: None,
+                    model: None,
+                    serial: None,
+                };
+                break;
+            }
+        }
+    }
+
     fn connector_connected(
         &mut self,
         niri: &mut Niri,
@@ -1365,6 +1378,24 @@ impl Tty {
     ) -> anyhow::Result<()> {
         let connector_name = format_connector_name(&connector);
         debug!("connecting connector: {connector_name}");
+
+        // Every connected monitor should have an entry by now. If it got lost, rebuild it here.
+        // Without one the output runs without its make/model/serial, so output config and
+        // workspaces that belong to it don't match, and its next disconnect skips the grace
+        // period: the output is removed at once and its workspaces move to another monitor.
+        let device = self.devices.get(&node).context("missing device")?;
+        if !device.known_crtcs.contains_key(&crtc) {
+            warn!("crtc for connector {connector_name} missing from known, adding it back");
+            let mut name =
+                make_output_name(&device.drm, connector.handle(), connector_name.clone());
+            let identity = name.format_make_model_serial_or_connector();
+            self.unname_if_duplicate(&mut name);
+            let id = OutputId::next();
+            let device = self.devices.get_mut(&node).context("missing device")?;
+            device
+                .known_crtcs
+                .insert(crtc, CrtcInfo { id, name, identity });
+        }
 
         let device = self.devices.get_mut(&node).context("missing device")?;
 
