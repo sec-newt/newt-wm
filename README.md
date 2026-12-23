@@ -15,8 +15,10 @@ Accessibility has always been the hard part.
 
 Tiling window managers won me over early: a simple look, everything on the keyboard, nothing in the way.
 What I wanted was one that assumed zoom was something I'd use all day, not an add-on.
-Hyprland got closest, with zoom built in, and I used it for a few years.
-But I kept wanting to build more, and you can only go so far when you don't control the compositor.
+Hyprland got closest and I used it for a few years.
+It had zoom, but only as a fixed setting, so I wrote my own script to drive it from the scroll wheel.
+In newt-wm that's just built in.
+I kept wanting to build more like that, and you can only go so far when you don't control the compositor.
 So I started my own.
 
 newt-wm is a fork of niri.
