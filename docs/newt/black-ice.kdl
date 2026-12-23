@@ -294,9 +294,10 @@ mode "a11y" {
         WheelScrollDown { zoom-out; }
         // "+" is Shift+Equal on US layouts (binds match the level-1 keysym); Plus only fires
         // on layouts where "+" is unshifted.
-        Shift+Equal { zoom-in; }
-        Plus  { zoom-in; }
-        Equal { zoom-in; }
+        // Only one of the three zoom-in keys is listed in the key list, to keep it short.
+        Shift+Equal hotkey-overlay-title=null { zoom-in; }
+        Plus  hotkey-overlay-title=null { zoom-in; }
+        Equal hotkey-overlay-title="Zoom In (= or +)" { zoom-in; }
         Minus { zoom-out; }
 
         // Zoom so the focused window fills the screen width. Press 0 to reset before Escape:
@@ -312,19 +313,19 @@ mode "a11y" {
         T { toggle-crt; }
 
         // Go to the 1st, 2nd or 3rd badge under the pointer; Shift+N mutes the badge sounds.
-        "1" { notice-jump 1; }
-        "2" { notice-jump 2; }
-        "3" { notice-jump 3; }
+        "1" hotkey-overlay-title="Go to badge 1" { notice-jump 1; }
+        "2" hotkey-overlay-title="Go to badge 2" { notice-jump 2; }
+        "3" hotkey-overlay-title="Go to badge 3" { notice-jump 3; }
         Shift+N { toggle-notice-sound; }
 
         // Read the highlighted text (else the clipboard) aloud; X stops it.
-        R { spawn "newt-speak" "read-selection"; }
-        W { spawn "newt-speak" "window"; }
-        X { spawn "newt-speak" "stop"; }
-        O { spawn-sh "~/Scripts/Accessibility/sr-read-screen.sh"; }
-        M { spawn-sh "~/Scripts/Accessibility/sr-read-mouse.sh"; }
-        F { spawn-sh "~/.config/hypr/scripts/toggle-focus-follows-mouse.sh"; }
-        A { spawn "newt-speak" "toggle-focus"; }
+        R hotkey-overlay-title="Read selected text aloud" { spawn "newt-speak" "read-selection"; }
+        W hotkey-overlay-title="Say the window name" { spawn "newt-speak" "window"; }
+        X hotkey-overlay-title="Stop speaking" { spawn "newt-speak" "stop"; }
+        A hotkey-overlay-title="Announce focus changes on/off" { spawn "newt-speak" "toggle-focus"; }
+        // Your own helpers fit here too. Give each a hotkey-overlay-title, or the key list
+        // only says "Spawn" and the program name. For example:
+        // O hotkey-overlay-title="Read a screen area aloud (OCR)" { spawn-sh "~/bin/read-screen-area"; }
         // Turn the outline around the focused control off or back on.
         H { toggle-focus-highlight; }
         // Turn the pointer trail off or back on.
