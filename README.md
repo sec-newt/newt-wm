@@ -10,14 +10,22 @@
 
 ## Why
 
-I'm low vision.
-For years my desktop was a stack of separate tools bolted onto a window manager: a magnifier here, a color filter there, a script to find the mouse pointer.
-Each one ran on its own, so each one lagged a little, fought the others a little, and broke on updates.
+I'm low vision, and I've used Linux for over a decade.
+Accessibility has always been the hard part.
 
-newt-wm puts those tools inside the compositor.
-The zoom is drawn in the same frame as everything else, so it never trails the pointer.
-Invert works on a zoomed screen all the way to the edges.
-Notifications find you where you're looking instead of in a corner you can't see.
+Tiling window managers won me over early: a simple look, everything on the keyboard, nothing in the way.
+What I wanted was one that assumed zoom was something I'd use all day, not an add-on.
+Hyprland got closest, with zoom built in, and I used it for a few years.
+But I kept wanting to build more, and you can only go so far when you don't control the compositor.
+So I started my own.
+
+newt-wm is a fork of niri.
+I didn't expect to like a scrolling layout this much, and now I don't want to go back.
+On top of it I'm building the tools I actually use, inside the compositor instead of bolted on:
+
+- Zoom is drawn in the same frame as everything else, so it never trails the pointer.
+- Invert works on a zoomed screen all the way to the edges.
+- Notifications find you where you're looking instead of in a corner you can't see.
 
 Every feature has an off switch, and a feature that's off costs nothing.
 
