@@ -40,6 +40,12 @@ If you're shipping niri and would like to make it work better for screen readers
 - Add some [`spawn-at-startup`](./Configuration:-Miscellaneous.md#spawn-at-startup) command that plays a sound which will indicate to users that niri has finished loading.
 - Add `spawn-at-startup "orca"` to run Orca automatically at niri startup.
 
-## Desktop zoom
+## Built-in accessibility tools
 
-There's no built-in zoom yet, but you can use third-party utilities like [wooz](https://github.com/negrel/wooz).
+newt-wm adds these on top of niri's screen reader support:
+
+- [Zoom](./Configuration:-Zoom.md): a full-screen magnifier that can follow the text caret.
+- [Screen filter](./Configuration:-Screen-Filter.md): invert and dim the whole screen.
+- [Focus highlight](./Configuration:-Focus-Highlight.md): an outline around the focused control.
+- [Newt Notice](./Configuration:-Notice.md): app badges under the pointer when something wants you.
+- [Speech](./Configuration:-Speech.md): spoken announcements for focus, workspaces and modes.

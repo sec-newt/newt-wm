@@ -1,134 +1,132 @@
 <h1 align="center"><img alt="newt" width="600" src="docs/wiki/img/newt-logo-trail.png"></h1>
-<p align="center"><b>newt-wm</b>: an accessible Wayland window manager, forked from <a href="https://github.com/niri-wm/niri">niri</a>.</p>
-<p align="center">A scrollable-tiling Wayland compositor.</p>
-<p align="center">
-    <a href="https://matrix.to/#/#niri:matrix.org"><img alt="Matrix" src="https://img.shields.io/badge/matrix-%23niri-blue?logo=matrix"></a>
-    <a href="https://github.com/niri-wm/niri/blob/main/LICENSE"><img alt="GitHub License" src="https://img.shields.io/github/license/niri-wm/niri"></a>
-    <a href="https://github.com/niri-wm/niri/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/niri-wm/niri?logo=github"></a>
-</p>
+<p align="center"><b>A Wayland window manager for people who need to see their screen differently.</b></p>
+<p align="center">Zoom, invert, dim, speech and focus tracking built into the compositor itself.<br>A fork of <a href="https://github.com/niri-wm/niri">niri</a>.</p>
 
 <p align="center">
-    <a href="https://niri-wm.github.io/niri/Getting-Started.html">Getting Started</a> | <a href="https://niri-wm.github.io/niri/Configuration%3A-Introduction.html">Configuration</a> | <a href="https://github.com/niri-wm/niri/discussions/325">Setup&nbsp;Showcase</a>
+    <a href="#features">Features</a> | <a href="#try-it">Try it</a> | <a href="docs/wiki/Accessibility.md">Accessibility docs</a> | <a href="#built-on-niri">Built on niri</a>
 </p>
 
-<img width="1280" height="720" alt="niri with a few windows open" src="https://github.com/user-attachments/assets/dea5909e-1859-4aaa-9d88-d37f9663e00b" />
+<img alt="newt-wm with the Black ICE look: spectrum focus ring, dimmed inactive windows" src="docs/wiki/img/readme/hero.png">
 
-## About
+## Why
 
-Windows are arranged in columns on an infinite strip going to the right.
-Opening a new window never causes existing windows to resize.
+I'm low vision, and I've used Linux for over a decade.
+Accessibility has always been the hard part.
 
-Every monitor has its own separate window strip.
-Windows can never "overflow" onto an adjacent monitor.
+Tiling window managers won me over early: a simple look, everything on the keyboard, nothing in the way.
+What I wanted was one that assumed zoom was something I'd use all day, not an add-on.
+Hyprland got closest and I used it for a few years.
+It had zoom, but only as a fixed setting, so I wrote my own script to drive it from the scroll wheel.
+In newt-wm that's just built in.
+I kept wanting to build more like that, and you can only go so far when you don't control the compositor.
+So I started my own.
 
-Workspaces are dynamic and arranged vertically.
-Every monitor has an independent set of workspaces, and there's always one empty workspace present all the way down.
+newt-wm is a fork of niri.
+I didn't expect to like a scrolling layout this much, and now I don't want to go back.
+On top of it I'm building the tools I actually use, inside the compositor instead of bolted on:
 
-The workspace arrangement is preserved across disconnecting and connecting monitors where it makes sense.
-When a monitor disconnects, its workspaces will move to another monitor, but upon reconnection they will move back to the original monitor.
+- Zoom is drawn in the same frame as everything else, so it never trails the pointer.
+- Invert works on a zoomed screen all the way to the edges.
+- Notifications find you where you're looking instead of in a corner you can't see.
 
-## Features
-
-- Built from the ground up for scrollable tiling
-- [Dynamic workspaces](https://niri-wm.github.io/niri/Workspaces.html) like in GNOME
-- An [Overview](https://github.com/user-attachments/assets/379a5d1f-acdb-4c11-b36c-e85fd91f0995) that zooms out workspaces and windows
-- Built-in screenshot UI
-- Monitor and window screencasting through xdg-desktop-portal-gnome
-    - You can [block out](https://niri-wm.github.io/niri/Configuration%3A-Window-Rules.html#block-out-from) sensitive windows from screencasts
-    - [Dynamic cast target](https://niri-wm.github.io/niri/Screencasting.html#dynamic-screencast-target) that can change what it shows on the go
-- [Touchpad](https://github.com/niri-wm/niri/assets/1794388/946a910e-9bec-4cd1-a923-4a9421707515) and [mouse](https://github.com/niri-wm/niri/assets/1794388/8464e65d-4bf2-44fa-8c8e-5883355bd000) gestures
-- Group windows into [tabs](https://niri-wm.github.io/niri/Tabs.html)
-- Configurable layout: gaps, borders, struts, window sizes
-- [Gradient borders](https://niri-wm.github.io/niri/Configuration%3A-Layout.html#gradients) with Oklab and Oklch support
-- [Background blur](https://niri-wm.github.io/niri/Window-Effects.html) for windows and layer-shell surfaces
-- [Animations](https://github.com/niri-wm/niri/assets/1794388/ce178da2-af9e-4c51-876f-8709c241d95e) with support for [custom shaders](https://github.com/niri-wm/niri/assets/1794388/27a238d6-0a22-4692-b794-30dc7a626fad)
-- Live-reloading config
-- Works with [screen readers](https://niri-wm.github.io/niri/Accessibility.html)
-
-## Video Demo
-
-https://github.com/niri-wm/niri/assets/1794388/bce834b0-f205-434e-a027-b373495f9729
-
-Also check out this video from Brodie Robertson that showcases a lot of the niri functionality: [Niri Is My New Favorite Wayland Compositor](https://youtu.be/DeYx2exm04M)
+Every feature has an off switch, and a feature that's off costs nothing.
 
 ## Status
 
-Niri is stable for day-to-day use and does most things expected of a Wayland compositor.
-Many people are daily-driving niri, and are happy to help in our [Matrix channel].
+I've used newt-wm as my daily desktop since December 2026.
+It's a one-person project, so expect rough edges, and expect things to change.
+Everything niri does still works.
 
-Give it a try!
-Follow the instructions on the [Getting Started](https://niri-wm.github.io/niri/Getting-Started.html) page.
-Grab a desktop shell like [DankMaterialShell] or [Noctalia] (or build a more traditional setup): niri by itself is not a complete desktop environment.
-Also check out [awesome-niri], a list of niri-related links and projects.
+## Features
 
-Here are some points you may have questions about:
+### 🔍 Zoom
 
-- **Multi-monitor**: yes, a core part of the design from the very start. Mixed DPI works.
-- **Fractional scaling**: yes, plus all niri UI stays pixel-perfect.
-- **NVIDIA**: seems to work fine.
-- **Floating windows**: yes, starting from niri 25.01.
-- **Input devices**: niri supports tablets, touchpads, and touchscreens.
-You can map the tablet to a specific monitor, or use [OpenTabletDriver].
-We have touchpad gestures, but no touchscreen gestures yet.
-- **Wlr protocols**: yes, we have most of the important ones like layer-shell, gamma-control, screencopy.
-You can check on [wayland.app](https://wayland.app) at the bottom of each protocol's page.
-- **Performance**: while I run niri on beefy machines, I try to stay conscious of performance.
-I've seen someone use it fine on an Eee PC 900 from 2008, of all things.
-- **Xwayland**: [integrated](https://niri-wm.github.io/niri/Xwayland.html#using-xwayland-satellite) via xwayland-satellite starting from niri 25.08.
+A full-screen magnifier from 1× to 100×, centred on the pointer.
+`zoom-to-window` fits the focused window to the screen width in one key.
+With the `newt-caret` helper, the zoom follows the text cursor as you type in GTK, Qt, Firefox, Chromium and LibreOffice.
 
-## Media
+<img alt="Zooming in to 3.5x on a terminal and back out" src="docs/wiki/img/readme/zoom.gif">
 
-[niri: Making a Wayland compositor in Rust](https://youtu.be/Kmz8ODolnDg?list=PLRdS-n5seLRqrmWDQY4KDqtRMfIwU0U3T) · *December 2024*
+[Zoom docs](docs/wiki/Configuration:-Zoom.md)
 
-My talk from the 2024 Moscow RustCon about niri, and how I do randomized property testing and profiling, and measure input latency.
-The talk is in Russian, but I prepared full English subtitles that you can find in YouTube's subtitle language selector.
+### 🌗 Invert and dim
 
-[An interview with Ivan, the developer behind Niri](https://www.trommelspeicher.de/podcast/special_the_developer_behind_niri) · *June 2025*
+Invert every monitor's colors with one key, or dim the whole screen.
+Both work together with zoom, and neither shows up in screenshots or screencasts.
 
-An interview by a German tech podcast Das Triumvirat (in English).
-We talk about niri development and history, and my experience building and maintaining niri.
+<img alt="The same desktop with colors inverted" src="docs/wiki/img/readme/invert.png">
 
-[A tour of the niri scrolling-tiling Wayland compositor](https://lwn.net/Articles/1025866/) · *July 2025*
+[Screen filter docs](docs/wiki/Configuration:-Screen-Filter.md)
 
-An LWN article with a nice overview and introduction to niri.
+### 🔔 Newt Notice
 
-## Contributing
+When something wants you, like a password prompt in a terminal or a new message, its app badge appears right under the mouse pointer.
+It's for when you're zoomed in on one corner and can't see the rest of the screen.
 
-If you'd like to help with niri, there are plenty of both coding- and non-coding-related ways to do so.
-See [CONTRIBUTING.md](https://github.com/niri-wm/niri/blob/main/CONTRIBUTING.md) for an overview.
+[Newt Notice docs](docs/wiki/Configuration:-Notice.md)
 
-## Inspiration
+### 🗣️ Speech
 
-Niri is heavily inspired by [PaperWM] which implements scrollable tiling on top of GNOME Shell.
+The `newt-speak` helper says which window got focus, which workspace you switched to, and when you change mode or minimize a window.
+It uses Speech Dispatcher or Piper, has its own volume, and stays quiet for whatever Orca already says.
 
-One of the reasons that prompted me to try writing my own compositor is being able to properly separate the monitors.
-Being a GNOME Shell extension, PaperWM has to work against Shell's global window coordinate space to prevent windows from overflowing.
+[Speech docs](docs/wiki/Configuration:-Speech.md)
 
-## Tile Scrollably Elsewhere
+### ⌨️ Modes, minimize and scratchpads
 
-Here are some other projects which implement a similar workflow:
+- **Modes** are sets of keybindings you switch into, so bare keys like `Z` or `H` can do things without a chord.
+  An on-screen list shows the keys for the current mode.
+- **Minimize** that works with taskbars, app title-bar buttons and Alt+Tab.
+- **Scratchpads** keep a terminal or notes window one key away.
 
-- [PaperWM]: scrollable tiling on top of GNOME Shell.
-- [karousel]: scrollable tiling on top of KDE.
-- [scroll](https://github.com/dawsers/scroll) and [papersway]: scrollable tiling on top of sway/i3.
-- Hyprland has a built-in [scrolling layout](https://wiki.hypr.land/Configuring/Scrolling-Layout/).
-- [Paneru] and [PaperWM.spoon]: scrollable tiling on top of macOS.
+<img alt="The on-screen key list for a mode" src="docs/wiki/img/readme/modes.png">
 
-## Contact
+[Modes](docs/wiki/Configuration:-Modes.md) · [Minimize](docs/wiki/Configuration:-Minimize.md) · [Scratchpads](docs/wiki/Configuration:-Scratchpads.md)
 
-Our main communication channel is a Matrix chat, feel free to join and ask a question: https://matrix.to/#/#niri:matrix.org
+### 🎯 Focus highlight (in progress)
 
-We also have a community Discord server: https://discord.gg/vT8Sfjy7sx
+A ZoomText-style outline around the focused button, field or menu item, which the zoom follows as you tab around.
+It works, but it still has known issues.
 
-[PaperWM]: https://github.com/paperwm/PaperWM
-[waybar]: https://github.com/Alexays/Waybar
-[fuzzel]: https://codeberg.org/dnkl/fuzzel
-[awesome-niri]: https://github.com/niri-wm/awesome-niri
-[karousel]: https://github.com/peterfajdiga/karousel
-[papersway]: https://spwhitton.name/tech/code/papersway/
-[Paneru]: https://github.com/karinushka/paneru
-[PaperWM.spoon]: https://github.com/mogenson/PaperWM.spoon
-[Matrix channel]: https://matrix.to/#/#niri:matrix.org
-[OpenTabletDriver]: https://opentabletdriver.net/
-[DankMaterialShell]: https://danklinux.com/
-[Noctalia]: https://noctalia.dev/
+[Focus highlight docs](docs/wiki/Configuration:-Focus-Highlight.md)
+
+### ⚡ Black ICE
+
+The look in these screenshots: near-black with neon cyan, magenta and green, spectrum focus rings, and an optional CRT scan-line effect.
+It's a config file you include, not a fork of the theme system.
+High contrast is the point, not decoration.
+
+[docs/newt/black-ice.kdl](docs/newt/black-ice.kdl)
+
+## Try it
+
+newt-wm builds and runs exactly like niri; the binary is still called `niri`.
+
+```sh
+git clone https://github.com/sec-newt/newt-wm
+cd newt-wm
+cargo build --release
+```
+
+Build dependencies and session setup are the same as niri's: see [Getting Started](docs/wiki/Getting-Started.md).
+Running `./target/release/niri` inside an existing desktop opens it as a window, which is the easiest way to look around.
+
+The helpers are separate programs in the same workspace: `newt-speak`, `newt-caret` and `newt-notice`.
+Start the ones you want with `spawn-at-startup` in your config.
+
+## Built on niri
+
+newt-wm is a fork of [niri](https://github.com/niri-wm/niri) by Ivan Molodetskikh and contributors, and almost all of the code is theirs.
+From niri you get:
+
+- Scrollable tiling: windows sit in columns on an endless strip, and opening a window never resizes the others.
+- Dynamic workspaces, with each monitor kept separate.
+- An overview, a built-in screenshot UI, screencasting, tabs, gestures, gradient borders, blur, animations with custom shaders and a live-reloading config.
+- Screen reader support for Orca.
+
+If you don't need the accessibility features, use niri. It's excellent, and it has a community behind it.
+Please don't report newt-wm bugs to the niri project.
+
+## License
+
+GPL-3.0-or-later, the same as niri. See [LICENSE](LICENSE).
