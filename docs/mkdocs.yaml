@@ -1,8 +1,8 @@
-site_name: niri
+site_name: newt-wm
 docs_dir: wiki
-site_url: https://niri-wm.github.io/niri
-repo_url: https://github.com/niri-wm/niri
-edit_uri: edit/main/docs/wiki/
+site_url: https://sec-newt.github.io/newt-wm
+repo_url: https://github.com/sec-newt/newt-wm
+edit_uri: edit/newt/docs/wiki/
 use_directory_urls: false
 
 theme:
@@ -67,8 +67,20 @@ not_in_nav: |
   _Sidebar.md
   Configuration:-Overview.md
   README.md
-# ah, wouldn't it be nice if we could autogenerate this with wiki/_Sidebar.md
+# Keep in step with wiki/_Sidebar.md.
 nav:
+  - newt-wm:
+    - Accessibility: Accessibility.md
+    - Zoom: Configuration:-Zoom.md
+    - Screen Filter: Configuration:-Screen-Filter.md
+    - Focus Highlight: Configuration:-Focus-Highlight.md
+    - Pointer Trail: Configuration:-Pointer-Trail.md
+    - Speech: Configuration:-Speech.md
+    - Newt Notice: Configuration:-Notice.md
+    - Modes: Configuration:-Modes.md
+    - Minimize: Configuration:-Minimize.md
+    - Scratchpads: Configuration:-Scratchpads.md
+    - Output Hotplug: Configuration:-Output-Hotplug.md
   - Usage:
     - Getting Started: Getting-Started.md
     - Example systemd Setup: Example-systemd-Setup.md
@@ -86,10 +98,6 @@ nav:
     - Gestures: Gestures.md
     - Fullscreen and Maximize: Fullscreen-and-Maximize.md
     - Window Effects: Window-Effects.md
-    - Packaging niri: Packaging-niri.md
-    - Integrating niri: Integrating-niri.md
-    - Accessibility: Accessibility.md
-    - Name and Logo: Name-and-Logo.md
     - FAQ: FAQ.md
   - Configuration:
     - Introduction: Configuration:-Introduction.md
@@ -109,9 +117,13 @@ nav:
     - Include: Configuration:-Include.md
   - Development:
     - Design Principles: Development:-Design-Principles.md
-    - Developing niri: Development:-Developing-niri.md
-    - Documenting niri: Development:-Documenting-niri.md
-    - Releasing niri: Development:-Releasing-niri.md
     - Fractional Layout: Development:-Fractional-Layout.md
     - Redraw Loop: Development:-Redraw-Loop.md
     - Animation Timing: Development:-Animation-Timing.md
+  - Upstream niri:
+    - Packaging niri: Packaging-niri.md
+    - Integrating niri: Integrating-niri.md
+    - Name and Logo: Name-and-Logo.md
+    - Developing niri: Development:-Developing-niri.md
+    - Documenting niri: Development:-Documenting-niri.md
+    - Releasing niri: Development:-Releasing-niri.md
