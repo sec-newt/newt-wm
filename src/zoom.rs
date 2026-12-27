@@ -272,6 +272,7 @@ mod tests {
         let cfg = Zoom {
             step: 1.0,
             max: 3.0,
+            ..Zoom::default()
         };
         assert_eq!(stepped_zoom(1.0, ZoomStep::In, &cfg), 2.0);
         assert_eq!(stepped_zoom(2.5, ZoomStep::In, &cfg), 3.0);
@@ -283,6 +284,7 @@ mod tests {
         let cfg = Zoom {
             step: 1.0,
             max: 10.0,
+            ..Zoom::default()
         };
         assert_eq!(clamp_zoom(f64::NAN, &cfg), 1.0);
         assert_eq!(clamp_zoom(f64::INFINITY, &cfg), cfg.max);
@@ -294,6 +296,7 @@ mod tests {
         let cfg = Zoom {
             step: 1.0,
             max: 10.0,
+            ..Zoom::default()
         };
         assert_eq!(stepped_zoom(2.0, ZoomStep::Out, &cfg), 1.0);
         assert_eq!(stepped_zoom(1.5, ZoomStep::Out, &cfg), 1.0);
@@ -451,7 +454,11 @@ mod tests {
     }
 
     fn cfg(max: f64) -> Zoom {
-        Zoom { step: 1.0, max }
+        Zoom {
+            step: 1.0,
+            max,
+            ..Zoom::default()
+        }
     }
 
     fn on_screen(p: (f64, f64), level: f64, focal: Point<f64, Logical>) -> (f64, f64) {

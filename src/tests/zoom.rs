@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use niri_config::binds::Action;
 use niri_config::FloatOrInt;
 use smithay::utils::Point;
@@ -227,4 +229,84 @@ fn zoom_follow_rect_brings_a_caret_into_view() {
     );
     let pointer = niri.seat.get_pointer().unwrap().current_location();
     assert_eq!((pointer.x, pointer.y), (focal.x, focal.y));
+}
+
+/// Zooms in at the top-left corner with a window open, so a caret at (600, 300) is off screen.
+fn zoomed_with_offscreen_caret(f: &mut Fixture) -> (Action, Point<f64, smithay::utils::Logical>) {
+    f.add_output(1, (1920, 1080));
+    open_window(f, 640, 400);
+    f.niri_complete_animations();
+    f.niri_state().move_cursor(Point::from((0., 0.)));
+    f.niri_state()
+        .do_action(Action::SetZoom(FloatOrInt(4.0)), false);
+    f.niri_complete_animations();
+    let caret = Action::ZoomFollowRect {
+        id: None,
+        rect: (600, 300, 2, 20),
+        from_geometry: false,
+    };
+    (caret, Point::from((0., 0.)))
+}
+
+fn press_at(f: &mut Fixture, ms: u64) {
+    let niri = f.niri();
+    niri.clock.set_unadjusted(Duration::from_millis(ms));
+    niri.last_pointer_press = Some(niri.clock.now_unadjusted());
+}
+
+#[test]
+fn zoom_follow_waits_after_a_click() {
+    let mut f = Fixture::new();
+    let (caret, start) = zoomed_with_offscreen_caret(&mut f);
+    let o = f.niri_output(1);
+    let pointer = |f: &mut Fixture| f.niri().seat.get_pointer().unwrap().current_location();
+
+    // A click just now: the caret report neither pans nor moves the pointer.
+    press_at(&mut f, 10_000);
+    f.niri().clock.set_unadjusted(Duration::from_millis(10_499));
+    f.niri_state().do_action(caret.clone(), false);
+    assert_eq!(f.niri().output_state[&o].zoom.focal(), start);
+    assert_eq!(pointer(&mut f), start);
+
+    // Once the pause is over, caret moves are followed again.
+    f.niri().clock.set_unadjusted(Duration::from_millis(10_500));
+    f.niri_state().do_action(caret, false);
+    let focal = f.niri().output_state[&o].zoom.focal();
+    assert_ne!(focal, start);
+    assert_eq!(pointer(&mut f), focal);
+}
+
+#[test]
+fn zoom_follow_click_pause_can_be_turned_off() {
+    let config = niri_config::Config::parse_mem("zoom { click-pause-ms 0; }").unwrap();
+    let mut f = Fixture::with_config(config);
+    let (caret, start) = zoomed_with_offscreen_caret(&mut f);
+    let o = f.niri_output(1);
+
+    press_at(&mut f, 10_000);
+    f.niri_state().do_action(caret, false);
+    assert_ne!(f.niri().output_state[&o].zoom.focal(), start);
+}
+
+#[test]
+fn focus_highlight_still_draws_after_a_click() {
+    let mut f = Fixture::new();
+    let (_, start) = zoomed_with_offscreen_caret(&mut f);
+    let o = f.niri_output(1);
+    let id = f.niri().layout.focus().unwrap().id().get();
+
+    press_at(&mut f, 10_000);
+    f.niri_state().do_action(
+        Action::FocusHighlight {
+            id: Some(id),
+            rect: (600, 300, 80, 20),
+            no_follow: false,
+            from_geometry: false,
+            refresh: false,
+        },
+        false,
+    );
+    // The outline is drawn, but the view stays where the click was.
+    assert!(f.niri().focus_highlight.target().is_some());
+    assert_eq!(f.niri().output_state[&o].zoom.focal(), start);
 }
