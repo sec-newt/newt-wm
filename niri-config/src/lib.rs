@@ -901,6 +901,9 @@ mod tests {
         let c = Config::parse_mem("zoom { step 0.5; max 6; }").unwrap();
         assert_eq!(c.zoom.step, 0.5);
         assert_eq!(c.zoom.max, 6.0);
+        assert_eq!(c.zoom.click_pause_ms, 500);
+        let c = Config::parse_mem("zoom { click-pause-ms 0; }").unwrap();
+        assert_eq!(c.zoom.click_pause_ms, 0);
     }
 
     #[test]
@@ -2219,6 +2222,7 @@ mod tests {
             zoom: Zoom {
                 step: 1.0,
                 max: 10.0,
+                click_pause_ms: 500,
             },
             locate_pointer: LocatePointer {
                 color: Color {

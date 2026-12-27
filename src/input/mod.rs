@@ -2735,6 +2735,12 @@ impl State {
         if id.is_some_and(|id| mapped.id().get() != id) {
             return;
         }
+        // A click focused this control or put the caret here, so it is already under the
+        // pointer. Panning to where the app says it is would only yank the pointer away, and
+        // apps sometimes report the wrong place.
+        if self.niri.zoom_follow_paused_by_click() {
+            return;
+        }
         let output = output.clone();
         let (x, y, w, h) = surface_rect(&mapped.window, rect, from_geometry);
         // From the surface origin to the window geometry, which is what the layout positions.
@@ -3197,6 +3203,7 @@ impl State {
         }
 
         if ButtonState::Pressed == button_state {
+            self.niri.last_pointer_press = Some(self.niri.clock.now_unadjusted());
             let mods = self.niri.seat.get_keyboard().unwrap().modifier_state();
             let modifiers = modifiers_from_state(mods);
 

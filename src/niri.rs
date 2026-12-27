@@ -350,6 +350,9 @@ pub struct Niri {
     pub suppressed_keys: HashSet<Keycode>,
     /// Button codes of the mouse buttons to suppress.
     pub suppressed_buttons: HashSet<u32>,
+    /// When a pointer button was last pressed, on the unadjusted clock. Zoom follow pauses for a
+    /// moment after a click (see `zoom.click-pause-ms`).
+    pub last_pointer_press: Option<Duration>,
     pub bind_cooldown_timers: HashMap<Key, RegistrationToken>,
     pub bind_repeat_timer: Option<RegistrationToken>,
     /// Bumped whenever a mode is entered or left, so queued bind runs can tell it changed.
@@ -2692,6 +2695,7 @@ impl Niri {
             popup_grab: None,
             suppressed_keys: HashSet::new(),
             suppressed_buttons: HashSet::new(),
+            last_pointer_press: None,
             bind_cooldown_timers: HashMap::new(),
             bind_repeat_timer: Option::default(),
             mode_epoch: 0,
@@ -3233,6 +3237,17 @@ impl Niri {
     }
 
     /// Points the focal point of the output under the cursor at the cursor.
+    /// Whether a pointer press happened within `zoom.click-pause-ms`.
+    pub fn zoom_follow_paused_by_click(&self) -> bool {
+        let pause = self.config.borrow().zoom.click_pause_ms;
+        let Some(pressed) = self.last_pointer_press else {
+            return false;
+        };
+        pause > 0
+            && self.clock.now_unadjusted().saturating_sub(pressed)
+                < Duration::from_millis(u64::from(pause))
+    }
+
     pub fn update_zoom_focal(&mut self) {
         let Some((output, local)) = self.output_under(self.cursor_location()) else {
             return;
