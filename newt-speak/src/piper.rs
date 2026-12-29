@@ -11,14 +11,12 @@
 //! processes and starts fresh, which costs one voice load. After `piper-unload-after-secs` of
 //! silence the pair is stopped to free its memory; the next sentence loads the voice again.
 
-use std::env;
-use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::{Duration, Instant};
+use std::{env, fs, thread};
 
 use niri_config::Speech;
 

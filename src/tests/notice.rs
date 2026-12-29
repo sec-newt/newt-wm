@@ -2,7 +2,6 @@ use client::ClientId;
 use niri_config::binds::{Action, NoticeRequest};
 use niri_config::Config;
 use niri_ipc::NoticePriority;
-
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::*;
