@@ -93,7 +93,7 @@ vec4 newt_crt(vec2 screen_uv, vec2 screen_px) {
 It gets the `crt {}` settings as uniforms (`scanlines`, `scan_px`, `mask`, `chroma`, `glow`, `glow_px`, `vignette`, `crt_tint`, `curve`), so the config can still tune it.
 In the curved mode the screen is bent before your function runs.
 Colours are premultiplied, and invert and dim are applied after your function.
-[`docs/newt/black-ice-crt.glsl`](../newt/black-ice-crt.glsl) is the built-in look written as a custom shader, as a starting point.
+[`docs/newt/black-ice-crt.glsl`](https://github.com/sec-newt/newt-wm/blob/newt/docs/newt/black-ice-crt.glsl) is the built-in look written as a custom shader, as a starting point.
 
 The shader is read again on every config reload.
 If it can't be read or doesn't compile, niri keeps the built-in look and shows an error notification; the compiler message is in the niri log.

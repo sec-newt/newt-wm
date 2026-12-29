@@ -3,7 +3,7 @@
 <p align="center">Zoom, invert, dim, speech and focus tracking built into the compositor itself.<br>A fork of <a href="https://github.com/niri-wm/niri">niri</a>.</p>
 
 <p align="center">
-    <a href="#features">Features</a> | <a href="#try-it">Try it</a> | <a href="docs/wiki/Accessibility.md">Accessibility docs</a> | <a href="#built-on-niri">Built on niri</a>
+    <a href="#features">Features</a> | <a href="#try-it">Try it</a> | <a href="https://sec-newt.github.io/newt-wm/">Docs</a> | <a href="docs/wiki/Accessibility.md">Accessibility</a> | <a href="#built-on-niri">Built on niri</a>
 </p>
 
 <img alt="newt-wm with the Black ICE look: spectrum focus ring, dimmed inactive windows" src="docs/wiki/img/readme/hero.png">

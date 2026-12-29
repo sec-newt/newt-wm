@@ -1,0 +1,58 @@
+name: Docs
+
+# Builds docs/wiki with mkdocs and publishes it to GitHub Pages.
+on:
+  push:
+    branches: [newt]
+    paths:
+      - 'docs/**'
+      - '.github/workflows/docs.yml'
+  pull_request:
+    paths:
+      - 'docs/**'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          lfs: true
+          show-progress: false
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - run: uv sync --locked --all-extras --dev
+        working-directory: docs/
+
+      - run: uv run mkdocs build --strict
+        working-directory: docs/
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/site/
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/newt'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
