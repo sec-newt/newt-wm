@@ -2,13 +2,12 @@
 //!
 //! Only what newt-speak needs: identify, set priority, volume and rate, speak, and cancel.
 
-use std::env;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
-use std::thread;
 use std::time::Duration;
+use std::{env, thread};
 
 use anyhow::{bail, Context};
 

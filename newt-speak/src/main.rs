@@ -10,12 +10,10 @@ mod speaker;
 mod ssip;
 mod turn;
 
-use std::env;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::thread;
 use std::time::{Duration, Instant};
+use std::{env, fs, thread};
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
@@ -305,8 +303,8 @@ impl Daemon {
     }
 
     /// Speaks waiting sentences once their time comes: the workspace if it still has focus and
-    /// workspace announcements are still on, then the focus sentence if that window still has focus and focus announcements are still on.
-    /// `focus_on` is asked only when a focus sentence is due.
+    /// workspace announcements are still on, then the focus sentence if that window still has focus
+    /// and focus announcements are still on. `focus_on` is asked only when a focus sentence is due.
     pub fn tick(
         &mut self,
         now: Instant,

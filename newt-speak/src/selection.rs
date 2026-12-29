@@ -131,8 +131,8 @@ mod tests {
     use super::*;
 
     /// A stand-in `wl-paste`, run through `sh` (executing a script that was just written can
-    /// fail with "text file busy" while other tests fork) that prints `primary` for `--primary` and `clipboard` otherwise;
-    /// an empty string exits 1 the way wl-paste does with nothing to paste.
+    /// fail with "text file busy" while other tests fork) that prints `primary` for `--primary` and
+    /// `clipboard` otherwise; an empty string exits 1 the way wl-paste does with nothing to paste.
     fn fake_wl_paste(name: &str, primary: &str, clipboard: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("newt-speak-sel-{}-{name}", std::process::id()));

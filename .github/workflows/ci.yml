@@ -246,6 +246,9 @@ jobs:
       - run: cargo build --all
 
   freebsd:
+    # Off in newt-wm: it is not a target, and the VM setup fails on runner
+    # package mirrors before any code builds. Remove this line to bring it back.
+    if: false
     runs-on: ubuntu-24.04
     env:
       CARGO_HOME: /home/runner/work/niri/niri/cargo-home
