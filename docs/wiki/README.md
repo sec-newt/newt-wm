@@ -1,15 +1,14 @@
-Welcome to the niri documentation!
+Welcome to the newt-wm documentation!
 
-Feel free to look through usage and [Getting started](./Getting-Started.md).
-If you're looking for ways to configure niri, check out the [introduction to configuration](./Configuration:-Introduction.md).
+newt-wm is an accessible Wayland window manager, a fork of [niri](https://github.com/niri-wm/niri) with zoom, invert, dim, speech and focus tracking built into the compositor.
 
-If you'd like to help with niri, there are plenty of both coding- and non-coding-related ways to do so.
-See [CONTRIBUTING.md](https://github.com/niri-wm/niri/blob/main/CONTRIBUTING.md) for an overview.
+- New here? Start with [Accessibility](./Accessibility.md) for what newt-wm adds, then [Getting Started](./Getting-Started.md) to build and run it.
+- Each newt-wm feature has its own page: [Zoom](./Configuration:-Zoom.md), [Screen Filter](./Configuration:-Screen-Filter.md), [Focus Highlight](./Configuration:-Focus-Highlight.md), [Speech](./Configuration:-Speech.md), [Newt Notice](./Configuration:-Notice.md) and more in the menu.
+- To configure everything else, see the [introduction to configuration](./Configuration:-Introduction.md).
 
-If you're not already here, check out our new wiki website! https://niri-wm.github.io/niri/
+Most pages outside the newt-wm section come from niri and still say "niri". They apply to newt-wm too: the binary and config file still use niri's names.
 
 ---
 
-The documentation is open to contribution, see [Documenting niri](./Development:-Documenting-niri.md).
-Please discuss bigger changes in [our Matrix room](https://matrix.to/#/#niri:matrix.org) first!
-The wiki is generated from files in the `docs/wiki/` folder of the repository, so you can open a pull request modifying it there.
+These pages are built from the `docs/wiki/` folder of [the repository](https://github.com/sec-newt/newt-wm).
+To fix or add something, open a pull request there. See [CONTRIBUTING.md](https://github.com/sec-newt/newt-wm/blob/newt/CONTRIBUTING.md).
