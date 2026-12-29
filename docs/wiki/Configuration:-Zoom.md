@@ -18,6 +18,10 @@ zoom {
     // The maximum zoom level. Between 1 and 100.
     // The minimum level is fixed at 1.0.
     max 10.0
+
+    // After a mouse click, how long (in ms) the view ignores caret and focus
+    // reports, so clicking into a field never moves the pointer. 0 turns it off.
+    click-pause-ms 500
 }
 ```
 
@@ -75,6 +79,12 @@ spawn-at-startup "newt-caret"
 The view pans by moving the pointer, since the zoom follows the pointer.
 With `cursor { hide-when-typing; }` the pointer stays hidden while you type.
 Moving the mouse carries on from there, without a jump.
+
+A mouse click pauses following for `click-pause-ms` (half a second by default).
+Clicking into a field makes the app report focus and a caret, but what you clicked is already under the pointer, so panning to it would only move the pointer away.
+Apps sometimes report the wrong place, too, and that would send the pointer somewhere else on the page.
+The focus outline is still drawn; only the pan is skipped.
+Typing after the pause is followed as usual.
 
 It works with apps that support accessibility: GTK, Qt, Firefox, Chromium, LibreOffice and others.
 Terminals without accessibility support, such as foot and Alacritty, don't report their caret.

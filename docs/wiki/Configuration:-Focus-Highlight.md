@@ -54,6 +54,7 @@ focus-highlight {
 
     // When zoomed in, pan the view to the focused control (on by default).
     // zoom-follow false
+    // Right after a mouse click it doesn't pan; see `click-pause-ms` in Zoom.
 }
 ```
 
