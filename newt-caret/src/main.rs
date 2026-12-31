@@ -8,6 +8,11 @@
 //! - `zoom-follow-rect` with the caret, so typing stays in view while zoomed in.
 //!
 //! newt-wm pans only when zoomed in and only as far as needed.
+//!
+//! Toolkits don't agree on units. GTK counts in logical pixels. Qt and Chromium apply their own
+//! text scaling (`QT_FONT_DPI`, GNOME's text size) to what they draw but not to what they report,
+//! and Chromium counts web content in physical pixels instead. newt-caret says which it is, and
+//! newt-wm, which knows the window's real size and the output's scale, converts.
 
 use std::collections::HashMap;
 
@@ -78,6 +83,7 @@ async fn run() -> anyhow::Result<()> {
 
     let mut apps = HashMap::new();
     let mut outlined = Outlined::default();
+    let mut place = None;
     let mut rechecks = Rechecks::default();
     let mut events = std::pin::pin!(a11y.event_stream());
     loop {
@@ -136,7 +142,8 @@ async fn run() -> anyhow::Result<()> {
                 (item, None, true)
             }
         };
-        if let Err(err) = follow(&a11y, &mut apps, &mut outlined, &item, offset, recheck).await {
+        let seen = (&mut apps, &mut outlined, &mut place);
+        if let Err(err) = follow(&a11y, seen, &item, offset, recheck).await {
             // Apps come and go mid-call; one failed lookup is not worth stopping for.
             eprintln!("newt-caret: {err:#}");
         }
@@ -155,8 +162,10 @@ enum Wake {
 struct Outlined {
     item: Option<ObjectRef>,
     window: Option<u64>,
-    /// What was last sent for it: the box, or `None` after clearing.
-    sent: Option<Option<Rect>>,
+    /// What was last sent for it: the box, or `None` after clearing, its units, and the window's
+    /// size. A dialog that grows can leave the box's numbers alone and still change what they
+    /// mean, and newt-wm and the app don't learn the new size at the same moment.
+    sent: Option<(Option<Rect>, Units, (i32, i32))>,
 }
 
 /// After a focus change, how long until each extra look at the control.
@@ -249,8 +258,7 @@ impl SizeWatch {
 
 async fn follow(
     a11y: &AccessibilityConnection,
-    apps: &mut HashMap<String, App>,
-    outlined: &mut Outlined,
+    (apps, outlined, place): (&mut HashMap<String, App>, &mut Outlined, &mut Option<Place>),
     item: &ObjectRef,
     offset: Option<i32>,
     recheck: bool,
@@ -273,7 +281,11 @@ async fn follow(
             app
         }
     };
-    let App { pid, from_geometry } = app;
+    let App {
+        pid,
+        from_geometry,
+        toolkit,
+    } = app;
     if !is_focused_app(pid, focused_pid) {
         return Ok(());
     }
@@ -289,13 +301,37 @@ async fn follow(
         return Ok(());
     }
 
-    let component = ComponentProxy::builder(conn)
-        .destination(item.name.clone())?
-        .path(item.path.clone())?
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await?;
-    let widget = component.get_extents(CoordType::Window).await.ok();
+    let widget = extents_of(conn, item, CoordType::Window).await;
+
+    // Which units the app's numbers are in, and what it takes for the size of the whole view.
+    if toolkit == Toolkit::Logical {
+        *place = None;
+    } else if place
+        .as_ref()
+        .is_none_or(|place| place.item != *item || place.on != id)
+    {
+        *place = None;
+        match Place::look_up(conn, item, id).await {
+            Ok(found) => *place = Some(found),
+            Err(err) => {
+                // Without its units the control can't be placed. Remember it, so the rechecks
+                // try this control again rather than the one before it.
+                if offset.is_none() {
+                    *outlined = Outlined {
+                        item: Some(item.clone()),
+                        window: Some(id),
+                        sent: None,
+                    };
+                }
+                return Err(err);
+            }
+        }
+    }
+    let units = match place {
+        Some(place) => place.units(conn, toolkit).await,
+        None => Units::default(),
+    };
+    let view_size = units.view.unwrap_or(window_size);
 
     let text = TextProxy::builder(conn)
         .destination(item.name.clone())?
@@ -321,11 +357,13 @@ async fn follow(
         let outline = if in_popup_menu {
             None
         } else {
-            widget.filter(|w| worth_highlighting(*w, window_size))
+            widget.filter(|w| worth_highlighting(*w, view_size))
         };
         // Looking again found the control where it was: nothing to tell newt-wm about the
         // outline, but the caret is still followed below.
-        let unchanged = recheck && outlined.window == Some(id) && outlined.sent == Some(outline);
+        let unchanged = recheck
+            && outlined.window == Some(id)
+            && outlined.sent == Some((outline, units, window_size));
         outlined.item = Some(item.clone());
         outlined.window = Some(id);
         if !unchanged {
@@ -349,6 +387,9 @@ async fn follow(
                     height,
                     no_follow: caret_offset.is_some(),
                     from_geometry,
+                    pixels: units.pixels,
+                    app_width: units.app.map(|(w, _)| w),
+                    app_height: units.app.map(|(_, h)| h),
                     refresh: recheck,
                 })?;
             } else {
@@ -357,27 +398,37 @@ async fn follow(
                 debug(format_args!("window {id}: focused widget not outlined"));
                 send(Action::FocusHighlightClear { id: Some(id) })?;
             }
-            outlined.sent = Some(outline);
+            outlined.sent = Some((outline, units, window_size));
         }
     }
     let Some(offset) = caret_offset else {
         // Focused, but not a text field.
         return Ok(());
     };
-    let at = text
-        .get_character_extents(offset, CoordType::Window)
-        .await
-        .ok();
+    // Chromium leaves the page's position out of a character's window coordinates, but not out of
+    // its screen coordinates. Measure from the control, which it places correctly in both.
+    let (coords, shift) = if toolkit == Toolkit::Chromium {
+        let on_screen = extents_of(conn, item, CoordType::Screen).await;
+        let (Some(window), Some(screen)) = (widget, on_screen) else {
+            return Ok(());
+        };
+        (
+            CoordType::Screen,
+            (window.0 - screen.0, window.1 - screen.1),
+        )
+    } else {
+        (CoordType::Window, (0, 0))
+    };
+    let at = text.get_character_extents(offset, coords).await.ok();
     let before = if offset > 0 {
-        text.get_character_extents(offset - 1, CoordType::Window)
-            .await
-            .ok()
+        text.get_character_extents(offset - 1, coords).await.ok()
     } else {
         None
     };
-    let Some(caret) = caret_rect(at, before) else {
+    let Some((x, y, width, height)) = caret_rect(at, before) else {
         return Ok(());
     };
+    let caret = (x + shift.0, y + shift.1, width, height);
     // Character extents ignore scrolling inside the widget, so keep them within its visible box.
     let (x, y, width, height) = clamp_into(caret, widget);
 
@@ -388,6 +439,9 @@ async fn follow(
         width,
         height,
         from_geometry,
+        pixels: units.pixels,
+        app_width: units.app.map(|(w, _)| w),
+        app_height: units.app.map(|(_, h)| h),
     };
     debug(format_args!(
         "window {id}: caret at {x},{y} size {width}x{height}"
@@ -401,6 +455,127 @@ struct App {
     pid: Option<u32>,
     /// Whether it reports positions from its window's geometry rather than its surface.
     from_geometry: bool,
+    toolkit: Toolkit,
+}
+
+/// How a toolkit counts, as far as newt-caret has to care.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Toolkit {
+    /// Logical pixels, like the compositor (GTK, and anything unknown).
+    Logical,
+    /// Its own scaled units.
+    Qt,
+    /// Its own scaled units for the browser's controls, physical pixels for web content.
+    Chromium,
+}
+
+impl Toolkit {
+    fn from_name(name: &str) -> Self {
+        if name.eq_ignore_ascii_case("qt") {
+            Self::Qt
+        } else if name.eq_ignore_ascii_case("chromium") {
+            Self::Chromium
+        } else {
+            Self::Logical
+        }
+    }
+}
+
+/// Where a control sits in its app: what its coordinates have to be compared with.
+struct Place {
+    item: ObjectRef,
+    /// The newt-wm window it was in. A control can move to another one, as when a browser tab is
+    /// dragged out.
+    on: u64,
+    /// The app's object for the whole window.
+    window: Option<ObjectRef>,
+    /// The outermost web page the control is in, if any.
+    page: Option<ObjectRef>,
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+struct Units {
+    pixels: bool,
+    /// The window's size in the app's units.
+    app: Option<(i32, i32)>,
+    /// The size of the whole window or page, in the same units as the control.
+    view: Option<(i32, i32)>,
+}
+
+impl Place {
+    /// Climbs from `item` to its window. Web pages nest deep, so callers keep the result.
+    async fn look_up(conn: &zbus::Connection, item: &ObjectRef, on: u64) -> anyhow::Result<Self> {
+        // Deeper than any sane page; only there so a broken app can't loop this forever.
+        const MAX_DEPTH: usize = 200;
+
+        let mut place = Self {
+            item: item.clone(),
+            on,
+            window: None,
+            page: None,
+        };
+        let mut at = item.clone();
+        for _ in 0..MAX_DEPTH {
+            let accessible = AccessibleProxy::builder(conn)
+                .destination(at.name.clone())?
+                .path(at.path.clone())?
+                .cache_properties(CacheProperties::No)
+                .build()
+                .await?;
+            match accessible.get_role().await? {
+                Role::Application => break,
+                Role::DocumentWeb => place.page = Some(at.clone()),
+                _ => (),
+            }
+            let parent = accessible.parent().await?;
+            place.window = Some(at);
+            if parent.path.as_str() == "/org/a11y/atspi/null" {
+                break;
+            }
+            at = parent;
+        }
+        Ok(place)
+    }
+
+    /// Sizes are asked for each time: windows get resized.
+    async fn units(&self, conn: &zbus::Connection, toolkit: Toolkit) -> Units {
+        if toolkit == Toolkit::Chromium {
+            if let Some(page) = &self.page {
+                return Units {
+                    pixels: true,
+                    app: None,
+                    view: size_of(conn, page).await,
+                };
+            }
+        }
+        let size = match &self.window {
+            Some(window) => size_of(conn, window).await,
+            None => None,
+        };
+        Units {
+            pixels: false,
+            app: size,
+            view: size,
+        }
+    }
+}
+
+async fn size_of(conn: &zbus::Connection, item: &ObjectRef) -> Option<(i32, i32)> {
+    let (_, _, w, h) = extents_of(conn, item, CoordType::Window).await?;
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+async fn extents_of(conn: &zbus::Connection, item: &ObjectRef, coords: CoordType) -> Option<Rect> {
+    let component = ComponentProxy::builder(conn)
+        .destination(item.name.clone())
+        .ok()?
+        .path(item.path.clone())
+        .ok()?
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
+        .ok()?;
+    component.get_extents(coords).await.ok()
 }
 
 impl App {
@@ -426,7 +601,11 @@ impl App {
             "{name}: toolkit {:?} {:?}, pid {pid:?}",
             toolkit.0, toolkit.1
         ));
-        Ok(Self { pid, from_geometry })
+        Ok(Self {
+            pid,
+            from_geometry,
+            toolkit: Toolkit::from_name(&toolkit.0),
+        })
     }
 }
 
@@ -582,6 +761,15 @@ mod tests {
             caret_rect(None, Some((32, 10, 8, 18))),
             Some((40, 10, 1, 18))
         );
+    }
+
+    #[test]
+    fn toolkits_that_scale_themselves_are_known() {
+        assert_eq!(Toolkit::from_name("Qt"), Toolkit::Qt);
+        // Brave, Chromium and Electron apps all say this.
+        assert_eq!(Toolkit::from_name("Chromium"), Toolkit::Chromium);
+        assert_eq!(Toolkit::from_name("gtk"), Toolkit::Logical);
+        assert_eq!(Toolkit::from_name(""), Toolkit::Logical);
     }
 
     #[test]

@@ -353,6 +353,11 @@ pub struct Niri {
     /// When a pointer button was last pressed, on the unadjusted clock. Zoom follow pauses for a
     /// moment after a click (see `zoom.click-pause-ms`).
     pub last_pointer_press: Option<Duration>,
+    /// Whether the mouse was used more recently than the keyboard. Zoom follow moves the pointer,
+    /// so it waits for a key press before taking it from someone using the mouse.
+    pub pointer_used_last: bool,
+    /// Turned off with `toggle-zoom-follow`.
+    pub zoom_follow_disabled: bool,
     pub bind_cooldown_timers: HashMap<Key, RegistrationToken>,
     pub bind_repeat_timer: Option<RegistrationToken>,
     /// Bumped whenever a mode is entered or left, so queued bind runs can tell it changed.
@@ -2696,6 +2701,8 @@ impl Niri {
             suppressed_keys: HashSet::new(),
             suppressed_buttons: HashSet::new(),
             last_pointer_press: None,
+            pointer_used_last: false,
+            zoom_follow_disabled: false,
             bind_cooldown_timers: HashMap::new(),
             bind_repeat_timer: Option::default(),
             mode_epoch: 0,
@@ -3236,7 +3243,6 @@ impl Niri {
         self.layout.active_output().cloned()
     }
 
-    /// Points the focal point of the output under the cursor at the cursor.
     /// Whether a pointer press happened within `zoom.click-pause-ms`.
     pub fn zoom_follow_paused_by_click(&self) -> bool {
         let pause = self.config.borrow().zoom.click_pause_ms;
@@ -3248,6 +3254,7 @@ impl Niri {
                 < Duration::from_millis(u64::from(pause))
     }
 
+    /// Points the focal point of the output under the cursor at the cursor.
     pub fn update_zoom_focal(&mut self) {
         let Some((output, local)) = self.output_under(self.cursor_location()) else {
             return;

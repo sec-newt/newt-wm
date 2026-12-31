@@ -372,6 +372,7 @@ pub enum Action {
         id: Option<u64>,
         rect: (i32, i32, i32, i32),
         from_geometry: bool,
+        units: RectUnits,
     },
     LocatePointer,
     #[knuffel(skip)]
@@ -380,12 +381,14 @@ pub enum Action {
         rect: (i32, i32, i32, i32),
         no_follow: bool,
         from_geometry: bool,
+        units: RectUnits,
         refresh: bool,
     },
     FocusHighlightClear,
     #[knuffel(skip)]
     FocusHighlightClearFor(u64),
     ToggleFocusHighlight,
+    ToggleZoomFollow,
     TogglePointerTrail,
     ToggleInvert,
     #[knuffel(skip)]
@@ -444,6 +447,28 @@ pub enum Action {
     MruSetScope(MruScope),
     #[knuffel(skip)]
     MruCycleScope,
+}
+
+/// The units of a rectangle an app reported on the accessibility bus.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum RectUnits {
+    /// Logical pixels, like the window's surface.
+    #[default]
+    Logical,
+    /// The output's physical pixels.
+    Pixels,
+    /// The app's own units, in which its window is this wide and tall.
+    App { width: i32, height: i32 },
+}
+
+impl RectUnits {
+    fn new(pixels: bool, app_width: Option<i32>, app_height: Option<i32>) -> Self {
+        match (pixels, app_width, app_height) {
+            (true, _, _) => Self::Pixels,
+            (false, Some(width), Some(height)) => Self::App { width, height },
+            _ => Self::Logical,
+        }
+    }
 }
 
 impl From<niri_ipc::Action> for Action {
@@ -760,10 +785,14 @@ impl From<niri_ipc::Action> for Action {
                 width,
                 height,
                 from_geometry,
+                pixels,
+                app_width,
+                app_height,
             } => Self::ZoomFollowRect {
                 id,
                 rect: (x, y, width, height),
                 from_geometry,
+                units: RectUnits::new(pixels, app_width, app_height),
             },
             niri_ipc::Action::LocatePointer {} => Self::LocatePointer,
             niri_ipc::Action::FocusHighlight {
@@ -774,12 +803,16 @@ impl From<niri_ipc::Action> for Action {
                 height,
                 no_follow,
                 from_geometry,
+                pixels,
+                app_width,
+                app_height,
                 refresh,
             } => Self::FocusHighlight {
                 id,
                 rect: (x, y, width, height),
                 no_follow,
                 from_geometry,
+                units: RectUnits::new(pixels, app_width, app_height),
                 refresh,
             },
             niri_ipc::Action::FocusHighlightClear { id: None } => Self::FocusHighlightClear,
@@ -787,6 +820,7 @@ impl From<niri_ipc::Action> for Action {
                 Self::FocusHighlightClearFor(id)
             }
             niri_ipc::Action::ToggleFocusHighlight {} => Self::ToggleFocusHighlight,
+            niri_ipc::Action::ToggleZoomFollow {} => Self::ToggleZoomFollow,
             niri_ipc::Action::TogglePointerTrail {} => Self::TogglePointerTrail,
             niri_ipc::Action::ToggleInvert {} => Self::ToggleInvert,
             niri_ipc::Action::NoticeAdd {

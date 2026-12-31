@@ -54,7 +54,7 @@ focus-highlight {
 
     // When zoomed in, pan the view to the focused control (on by default).
     // zoom-follow false
-    // Right after a mouse click it doesn't pan; see `click-pause-ms` in Zoom.
+    // It doesn't pan while you're using the mouse; see "Follow the text caret" in Zoom.
 }
 ```
 
@@ -82,8 +82,14 @@ Add `--refresh` to `focus-highlight` for a new look at a control already reporte
 Add `--no-follow` to draw it without panning the zoom.
 Add `--from-geometry` when the rectangle counts from the window's visible edge rather than its surface; GTK 4 apps report it that way, while GTK 3 and Qt include any shadow the app draws around itself.
 
+Some apps don't count in logical pixels.
+Pass `--app-width` and `--app-height`, the size the app says its window has, and the rectangle is scaled to the window's real size; this is for apps with their own text scaling, such as Qt with `QT_FONT_DPI` set.
+Pass `--pixels` when the rectangle is in the monitor's physical pixels, as Chromium reports web pages.
+`newt-caret` does this by itself.
+
 ### Limits
 
+- Qt apps that draw their own title bar (without `prefer-no-csd`) leave it out of the positions they report, so their outline sits too high by the height of the title bar.
 - It works with apps that support accessibility: GTK, Qt, Firefox, Chromium and LibreOffice. Electron apps such as Discord and VS Code only report their controls with their accessibility switch on (`--force-renderer-accessibility`).
 - Open menus and the drop-down lists of combo boxes aren't outlined yet: their items are laid out in a separate popup, and newt-caret can't place them on the window. While focus is in such a menu, the highlight is hidden.
 - In GTK lists and trees (such as a file chooser's sidebar), the whole row is outlined across the list. GTK reports a row's cell a little to the right of its text, so outlining just the cell wouldn't line up.

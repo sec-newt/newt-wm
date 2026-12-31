@@ -22,6 +22,9 @@ zoom {
     // After a mouse click, how long (in ms) the view ignores caret and focus
     // reports, so clicking into a field never moves the pointer. 0 turns it off.
     click-pause-ms 500
+
+    // Whether the view pans to the text caret and the focused control (on by default).
+    // follow false
 }
 ```
 
@@ -80,6 +83,20 @@ The view pans by moving the pointer, since the zoom follows the pointer.
 With `cursor { hide-when-typing; }` the pointer stays hidden while you type.
 Moving the mouse carries on from there, without a jump.
 
+The mouse always wins: once you move or click it, nothing pans until you press a key again.
+Apps report carets and focus on their own time (a page finishing loading, a chat scrolling), and that must not take the pointer from your hand.
+Holding a modifier, as for zooming with <kbd>Mod</kbd> and the wheel, doesn't count as a key press.
+Neither does typing with an on-screen keyboard or a tool like `wtype`, so after using the mouse the view follows those only once a key on a real keyboard is pressed.
+
+To turn following off, set `follow false`, or bind `toggle-zoom-follow` to switch it at runtime.
+This is separate from `toggle-focus-highlight`, which only hides the outline (and the panning that comes with it), not caret following:
+
+```kdl
+binds {
+    Mod+Alt+V { toggle-zoom-follow; }
+}
+```
+
 A mouse click pauses following for `click-pause-ms` (half a second by default).
 Clicking into a field makes the app report focus and a caret, but what you clicked is already under the pointer, so panning to it would only move the pointer away.
 Apps sometimes report the wrong place, too, and that would send the pointer somewhere else on the page.
@@ -98,6 +115,8 @@ Other tools can pan the zoom the same way with the `zoom-follow-rect` action. Th
 ```sh
 niri msg action zoom-follow-rect --x 120 --y 300 --width 2 --height 20
 ```
+
+If the app counts in other units, say so and newt-wm converts; see [Focus Highlight](./Configuration:-Focus-Highlight.md#actions).
 
 ### Default binds
 

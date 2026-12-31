@@ -328,6 +328,8 @@ mode "a11y" {
         // O hotkey-overlay-title="Read a screen area aloud (OCR)" { spawn-sh "~/bin/read-screen-area"; }
         // Turn the outline around the focused control off or back on.
         H { toggle-focus-highlight; }
+        // Stop or resume the zoomed view following the text cursor and focused control.
+        V { toggle-zoom-follow; }
         // Turn the pointer trail off or back on.
         L { toggle-pointer-trail; }
     }

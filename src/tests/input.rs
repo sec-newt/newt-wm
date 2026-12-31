@@ -1,8 +1,9 @@
-//! Synthetic keyboard and wheel events for driving `State::process_input_event` from tests.
+//! Synthetic keyboard, wheel and pointer motion events for driving `State::process_input_event`
+//! from tests.
 
 use smithay::backend::input::{
     Axis, AxisRelativeDirection, AxisSource, Event, InputBackend, InputEvent, KeyState,
-    KeyboardKeyEvent, PointerAxisEvent, UnusedEvent,
+    KeyboardKeyEvent, PointerAxisEvent, PointerMotionEvent, UnusedEvent,
 };
 use smithay::backend::winit::WinitVirtualDevice;
 use smithay::input::keyboard::Keycode;
@@ -76,12 +77,44 @@ impl PointerAxisEvent<TestInput> for TestAxisEvent {
     }
 }
 
+pub struct TestMotionEvent {
+    delta: (f64, f64),
+}
+
+impl Event<TestInput> for TestMotionEvent {
+    fn time(&self) -> u64 {
+        0
+    }
+
+    fn device(&self) -> WinitVirtualDevice {
+        WinitVirtualDevice
+    }
+}
+
+impl PointerMotionEvent<TestInput> for TestMotionEvent {
+    fn delta_x(&self) -> f64 {
+        self.delta.0
+    }
+
+    fn delta_y(&self) -> f64 {
+        self.delta.1
+    }
+
+    fn delta_x_unaccel(&self) -> f64 {
+        self.delta.0
+    }
+
+    fn delta_y_unaccel(&self) -> f64 {
+        self.delta.1
+    }
+}
+
 impl InputBackend for TestInput {
     type Device = WinitVirtualDevice;
     type KeyboardKeyEvent = TestKeyEvent;
     type PointerAxisEvent = TestAxisEvent;
     type PointerButtonEvent = UnusedEvent;
-    type PointerMotionEvent = UnusedEvent;
+    type PointerMotionEvent = TestMotionEvent;
     type PointerMotionAbsoluteEvent = UnusedEvent;
 
     type GestureSwipeBeginEvent = UnusedEvent;
@@ -148,6 +181,14 @@ impl Fixture {
     /// Releases a key, given as an evdev key code.
     pub fn release_key(&mut self, evdev: u32) {
         self.key_event(evdev, KeyState::Released);
+    }
+
+    /// Moves the mouse.
+    pub fn move_mouse(&mut self, dx: f64, dy: f64) {
+        self.niri_state()
+            .process_input_event::<TestInput>(InputEvent::PointerMotion {
+                event: TestMotionEvent { delta: (dx, dy) },
+            });
     }
 
     /// Scrolls the mouse wheel up by one notch.

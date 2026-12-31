@@ -11,6 +11,8 @@ pub struct Zoom {
     /// control (and so doesn't move the pointer). What was clicked is already under the pointer.
     /// 0 turns the pause off.
     pub click_pause_ms: u32,
+    /// Whether the view pans to the text caret and the focused control at all.
+    pub follow: bool,
 }
 
 impl Default for Zoom {
@@ -19,6 +21,7 @@ impl Default for Zoom {
             step: 1.0,
             max: 10.0,
             click_pause_ms: 500,
+            follow: true,
         }
     }
 }
@@ -31,6 +34,8 @@ pub struct ZoomPart {
     pub max: Option<FloatOrInt<1, 100>>,
     #[knuffel(child, unwrap(argument))]
     pub click_pause_ms: Option<u32>,
+    #[knuffel(child, unwrap(argument))]
+    pub follow: Option<bool>,
 }
 
 impl MergeWith<ZoomPart> for Zoom {
@@ -41,6 +46,9 @@ impl MergeWith<ZoomPart> for Zoom {
         merge!((self, part), max);
         if let Some(ms) = part.click_pause_ms {
             self.click_pause_ms = ms;
+        }
+        if let Some(follow) = part.follow {
+            self.follow = follow;
         }
     }
 }
