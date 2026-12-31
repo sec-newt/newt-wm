@@ -904,6 +904,9 @@ mod tests {
         assert_eq!(c.zoom.click_pause_ms, 500);
         let c = Config::parse_mem("zoom { click-pause-ms 0; }").unwrap();
         assert_eq!(c.zoom.click_pause_ms, 0);
+        assert!(c.zoom.follow);
+        let c = Config::parse_mem("zoom { follow false; }").unwrap();
+        assert!(!c.zoom.follow);
     }
 
     #[test]
@@ -2223,6 +2226,7 @@ mod tests {
                 step: 1.0,
                 max: 10.0,
                 click_pause_ms: 500,
+                follow: true,
             },
             locate_pointer: LocatePointer {
                 color: Color {

@@ -955,6 +955,21 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         #[serde(default)]
         from_geometry: bool,
+        /// The rectangle is in the output's physical pixels rather than logical ones. Chromium
+        /// reports web content this way.
+        #[cfg_attr(feature = "clap", arg(long, conflicts_with_all = ["app_width", "app_height"]))]
+        #[serde(default)]
+        pixels: bool,
+        /// How wide the app says its window is, in the same units as the rectangle. An app with
+        /// its own text scaling counts in bigger units than the compositor; with this and
+        /// `app-height`, the rectangle is scaled to match.
+        #[cfg_attr(feature = "clap", arg(long, requires = "app_height"))]
+        #[serde(default)]
+        app_width: Option<i32>,
+        /// How tall the app says its window is, in the same units as the rectangle.
+        #[cfg_attr(feature = "clap", arg(long, requires = "app_width"))]
+        #[serde(default)]
+        app_height: Option<i32>,
     },
     /// Outline a control in the focused window, such as the focused button (focus highlight).
     ///
@@ -987,6 +1002,21 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         #[serde(default)]
         from_geometry: bool,
+        /// The rectangle is in the output's physical pixels rather than logical ones. Chromium
+        /// reports web content this way.
+        #[cfg_attr(feature = "clap", arg(long, conflicts_with_all = ["app_width", "app_height"]))]
+        #[serde(default)]
+        pixels: bool,
+        /// How wide the app says its window is, in the same units as the rectangle. An app with
+        /// its own text scaling counts in bigger units than the compositor; with this and
+        /// `app-height`, the rectangle is scaled to match.
+        #[cfg_attr(feature = "clap", arg(long, requires = "app_height"))]
+        #[serde(default)]
+        app_width: Option<i32>,
+        /// How tall the app says its window is, in the same units as the rectangle.
+        #[cfg_attr(feature = "clap", arg(long, requires = "app_width"))]
+        #[serde(default)]
+        app_height: Option<i32>,
         /// A new look at a control already reported, not a focus change: move an outline that is
         /// showing, but leave it hidden if the pointer hid it (`keyboard-only`).
         #[cfg_attr(feature = "clap", arg(long))]
@@ -1002,6 +1032,8 @@ pub enum Action {
     },
     /// Turn the focus highlight off or back on.
     ToggleFocusHighlight {},
+    /// Stop or resume panning the zoom to the text caret and the focused control.
+    ToggleZoomFollow {},
     /// Turn the pointer trail off or back on.
     TogglePointerTrail {},
     /// Toggle inverting the colors of the whole screen.

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use calloop::timer::{TimeoutAction, Timer};
 use input::event::gesture::GestureEventCoordinates as _;
+use niri_config::binds::RectUnits;
 use niri_config::{
     Action, Bind, Config, FloatOrInt, Key, ModKey, Modifiers, MruDirection, SwitchBinds, Trigger,
 };
@@ -19,6 +20,7 @@ use smithay::backend::input::{
     TabletToolTipState, TouchEvent,
 };
 use smithay::backend::libinput::LibinputInputBackend;
+use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::input::dnd::DnDGrab;
 use smithay::input::keyboard::{keysyms, FilterResult, Keysym, Layout, ModifiersState};
 use smithay::input::pointer::{
@@ -448,6 +450,11 @@ impl State {
                 let modified = keysym.modified_sym();
                 let raw = keysym.raw_latin_sym_or_raw_current_sym();
                 let modifiers = modifiers_from_state(*mods);
+
+                // Holding a modifier for a mouse bind isn't typing.
+                if pressed && !modified.is_modifier_key() {
+                    this.niri.pointer_used_last = false;
+                }
 
                 // After updating XKB state from accessibility-grabbed keys, return right away and
                 // don't handle them.
@@ -2373,14 +2380,16 @@ impl State {
                 id,
                 rect,
                 from_geometry,
-            } => self.zoom_follow_rect(id, rect, from_geometry),
+                units,
+            } => self.zoom_follow_rect(id, rect, from_geometry, units),
             Action::FocusHighlight {
                 id,
                 rect,
                 no_follow,
                 from_geometry,
+                units,
                 refresh,
-            } => self.focus_highlight(id, rect, no_follow, from_geometry, refresh),
+            } => self.focus_highlight(id, rect, no_follow, from_geometry, units, refresh),
             Action::FocusHighlightClear => {
                 self.niri.focus_highlight.hidden_by_pointer = false;
                 if self.niri.focus_highlight.set_target(None) {
@@ -2397,6 +2406,9 @@ impl State {
             Action::ToggleFocusHighlight => {
                 self.niri.focus_highlight.disabled = !self.niri.focus_highlight.disabled;
                 self.niri.queue_redraw_all();
+            }
+            Action::ToggleZoomFollow => {
+                self.niri.zoom_follow_disabled = !self.niri.zoom_follow_disabled;
             }
             Action::TogglePointerTrail => {
                 self.niri.pointer_trail.disabled = !self.niri.pointer_trail.disabled;
@@ -2728,11 +2740,20 @@ impl State {
         id: Option<u64>,
         rect: (i32, i32, i32, i32),
         from_geometry: bool,
+        units: RectUnits,
     ) {
         let Some((mapped, output)) = self.niri.layout.focus_with_output() else {
             return;
         };
         if id.is_some_and(|id| mapped.id().get() != id) {
+            return;
+        }
+        if self.niri.zoom_follow_disabled || !self.niri.config.borrow().zoom.follow {
+            return;
+        }
+        // Panning moves the pointer, and apps report carets and focus on their own time, not just
+        // when someone types. Never take the pointer from a hand on the mouse.
+        if self.niri.pointer_used_last {
             return;
         }
         // A click focused this control or put the caret here, so it is already under the
@@ -2742,7 +2763,8 @@ impl State {
             return;
         }
         let output = output.clone();
-        let (x, y, w, h) = surface_rect(&mapped.window, rect, from_geometry);
+        let scale = output.current_scale().fractional_scale();
+        let (x, y, w, h) = surface_rect(&mapped.window, rect, from_geometry, units, scale);
         // From the surface origin to the window geometry, which is what the layout positions.
         let geometry_loc = mapped.window.geometry().loc.to_f64();
         let Some(window) = self
@@ -2782,9 +2804,10 @@ impl State {
         rect: (i32, i32, i32, i32),
         no_follow: bool,
         from_geometry: bool,
+        units: RectUnits,
         refresh: bool,
     ) {
-        let Some((mapped, _)) = self.niri.layout.focus_with_output() else {
+        let Some((mapped, output)) = self.niri.layout.focus_with_output() else {
             return;
         };
         let window_id = mapped.id().get();
@@ -2801,7 +2824,8 @@ impl State {
         }
         self.niri.focus_highlight.hidden_by_pointer = false;
         // Kept relative to the surface, like the toolkits that count from there.
-        let (x, y, w, h) = surface_rect(&mapped.window, rect, from_geometry);
+        let scale = output.current_scale().fractional_scale();
+        let (x, y, w, h) = surface_rect(&mapped.window, rect, from_geometry, units, scale);
         let target = focus_highlight::Target {
             window_id,
             rect: Rectangle::new(
@@ -2816,7 +2840,9 @@ impl State {
         // A highlight that is turned off doesn't move the view either.
         let shown = !config.off && !self.niri.focus_highlight.disabled;
         if shown && config.zoom_follow && !no_follow {
-            self.zoom_follow_rect(Some(window_id), (x, y, w, h), false);
+            // Already converted to the surface's units above.
+            let units = RectUnits::Logical;
+            self.zoom_follow_rect(Some(window_id), (x, y, w, h), false, units);
         }
     }
 
@@ -2831,6 +2857,7 @@ impl State {
     }
 
     fn on_pointer_motion<I: InputBackend>(&mut self, event: I::PointerMotionEvent) {
+        self.niri.pointer_used_last = true;
         self.hide_focus_highlight_for_pointer();
         let was_inside_hot_corner = self.niri.pointer_inside_hot_corner;
         // Any of the early returns here mean that the pointer is not inside the hot corner.
@@ -3087,6 +3114,7 @@ impl State {
         &mut self,
         event: I::PointerMotionAbsoluteEvent,
     ) {
+        self.niri.pointer_used_last = true;
         self.hide_focus_highlight_for_pointer();
         let was_inside_hot_corner = self.niri.pointer_inside_hot_corner;
         // Any of the early returns here mean that the pointer is not inside the hot corner.
@@ -3185,6 +3213,7 @@ impl State {
     }
 
     fn on_pointer_button<I: InputBackend>(&mut self, event: I::PointerButtonEvent) {
+        self.niri.pointer_used_last = true;
         let pointer = self.niri.seat.get_pointer().unwrap();
 
         let serial = SERIAL_COUNTER.next_serial();
@@ -4814,12 +4843,55 @@ fn surface_rect(
     window: &smithay::desktop::Window,
     rect: (i32, i32, i32, i32),
     from_geometry: bool,
+    units: RectUnits,
+    output_scale: f64,
 ) -> (i32, i32, i32, i32) {
+    let factor = match units {
+        RectUnits::Logical => 1.,
+        RectUnits::Pixels => output_scale.recip(),
+        RectUnits::App { width, height } => window
+            .toplevel()
+            .and_then(|toplevel| {
+                with_renderer_surface_state(toplevel.wl_surface(), |state| state.surface_size())
+            })
+            .flatten()
+            .and_then(|surface| app_unit_scale(surface, (width, height)))
+            .unwrap_or(1.),
+    };
+    let rect = scale_rect(rect, factor);
     if from_geometry {
         geometry_to_surface(rect, window.geometry().loc)
     } else {
         rect
     }
+}
+
+/// How many logical pixels one of an app's own units is, from the real size of its surface and
+/// the size the app thinks it has.
+///
+/// `None` when the two sizes don't have the same shape. Then the app measured something other than
+/// the surface (mid-resize, or a window with a title bar the app left out), and scaling by it
+/// would only put the rectangle somewhere else that is wrong.
+fn app_unit_scale(surface: Size<i32, Logical>, app: (i32, i32)) -> Option<f64> {
+    let (sw, sh) = (f64::from(surface.w), f64::from(surface.h));
+    let (aw, ah) = (f64::from(app.0), f64::from(app.1));
+    if sw < 1. || sh < 1. || aw < 1. || ah < 1. {
+        return None;
+    }
+    // The longer side has the smaller rounding error.
+    let scale = if aw >= ah { sw / aw } else { sh / ah };
+    let slack = 2. * scale + 1.;
+    let same_shape = (sw - aw * scale).abs() <= slack && (sh - ah * scale).abs() <= slack;
+    (same_shape && (0.2..=10.).contains(&scale)).then_some(scale)
+}
+
+fn scale_rect((x, y, w, h): (i32, i32, i32, i32), factor: f64) -> (i32, i32, i32, i32) {
+    if factor == 1. {
+        return (x, y, w, h);
+    }
+    // `as` saturates, so absurd numbers from other programs can't overflow.
+    let scale = |v: i32| (f64::from(v) * factor).round() as i32;
+    (scale(x), scale(y), scale(w), scale(h))
 }
 
 fn geometry_to_surface(

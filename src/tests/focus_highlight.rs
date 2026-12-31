@@ -1,4 +1,4 @@
-use niri_config::binds::Action;
+use niri_config::binds::{Action, RectUnits};
 use niri_config::FloatOrInt;
 use smithay::utils::Point;
 
@@ -25,6 +25,7 @@ fn highlight(id: Option<u64>, no_follow: bool) -> Action {
         rect: (600, 300, 120, 30),
         no_follow,
         from_geometry: false,
+        units: Default::default(),
         refresh: false,
     }
 }
@@ -86,6 +87,7 @@ fn gtk4_rects_count_from_the_geometry() {
             rect: (600, 300, 120, 30),
             no_follow: true,
             from_geometry: true,
+            units: Default::default(),
             refresh: false,
         },
         false,
@@ -106,6 +108,7 @@ fn refresh_keeps_a_pointer_hidden_highlight_hidden() {
         rect: (600, 340, 120, 30),
         no_follow: true,
         from_geometry: false,
+        units: Default::default(),
         refresh: true,
     };
 
@@ -280,6 +283,9 @@ fn ipc_round_trip() {
             height: 4,
             no_follow: true,
             from_geometry: true,
+            pixels: false,
+            app_width: Some(800),
+            app_height: Some(600),
             refresh: true,
         }),
         C::FocusHighlight {
@@ -287,11 +293,68 @@ fn ipc_round_trip() {
             rect: (1, 2, 3, 4),
             no_follow: true,
             from_geometry: true,
+            units: RectUnits::App {
+                width: 800,
+                height: 600,
+            },
             refresh: true,
         }
     );
     assert_eq!(
         C::from(niri_ipc::Action::ToggleFocusHighlight {}),
         C::ToggleFocusHighlight
+    );
+}
+
+/// Reports a control at (100, 200) sized 40x20 in `units` and returns where the outline went.
+fn outlined_at(f: &mut Fixture, units: RectUnits) -> (f64, f64, f64, f64) {
+    let id = Some(focused_id(f));
+    f.niri_state().do_action(
+        Action::FocusHighlight {
+            id,
+            rect: (100, 200, 40, 20),
+            no_follow: true,
+            from_geometry: false,
+            units,
+            refresh: false,
+        },
+        false,
+    );
+    let r = f.niri().focus_highlight.target().unwrap().rect;
+    (r.loc.x, r.loc.y, r.size.w, r.size.h)
+}
+
+#[test]
+fn rects_in_an_apps_own_units_are_scaled_to_the_window() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 1000, 750);
+    f.niri_complete_animations();
+    let app = |width, height| RectUnits::App { width, height };
+
+    // Qt with QT_FONT_DPI=120 thinks its 1000x750 window is 800x600.
+    assert_eq!(outlined_at(&mut f, app(800, 600)), (125., 250., 50., 25.));
+    // Rounding in the app's size is fine.
+    assert_eq!(outlined_at(&mut f, app(800, 601)), (125., 250., 50., 25.));
+    // No scaling of its own.
+    assert_eq!(outlined_at(&mut f, app(1000, 750)), (100., 200., 40., 20.));
+    // A size of another shape isn't the surface's: leave the numbers alone.
+    assert_eq!(outlined_at(&mut f, app(800, 700)), (100., 200., 40., 20.));
+    assert_eq!(outlined_at(&mut f, app(0, 0)), (100., 200., 40., 20.));
+    assert_eq!(outlined_at(&mut f, app(-5, 600)), (100., 200., 40., 20.));
+}
+
+#[test]
+fn rects_in_pixels_are_scaled_by_the_output() {
+    let config = niri_config::Config::parse_mem(r#"output "headless-1" { scale 1.25; }"#).unwrap();
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (1920, 1080));
+    open_window(&mut f, 1000, 750);
+    f.niri_complete_animations();
+    let scale = f.niri_output(1).current_scale().fractional_scale();
+    assert_eq!(scale, 1.25);
+    assert_eq!(
+        outlined_at(&mut f, RectUnits::Pixels),
+        (80., 160., 32., 16.)
     );
 }

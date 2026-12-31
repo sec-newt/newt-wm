@@ -4,6 +4,7 @@ use niri_config::binds::Action;
 use niri_config::FloatOrInt;
 use smithay::utils::Point;
 
+use super::input::evdev;
 use super::*;
 
 #[test]
@@ -191,6 +192,7 @@ fn zoom_follow_rect_brings_a_caret_into_view() {
         id,
         rect: (600, 300, 2, 20),
         from_geometry: false,
+        units: Default::default(),
     };
     let before = f.niri().output_state[&o].zoom.focal();
     f.niri_state().do_action(caret(None), false);
@@ -244,6 +246,7 @@ fn zoomed_with_offscreen_caret(f: &mut Fixture) -> (Action, Point<f64, smithay::
         id: None,
         rect: (600, 300, 2, 20),
         from_geometry: false,
+        units: Default::default(),
     };
     (caret, Point::from((0., 0.)))
 }
@@ -302,6 +305,7 @@ fn focus_highlight_still_draws_after_a_click() {
             rect: (600, 300, 80, 20),
             no_follow: false,
             from_geometry: false,
+            units: Default::default(),
             refresh: false,
         },
         false,
@@ -309,4 +313,53 @@ fn focus_highlight_still_draws_after_a_click() {
     // The outline is drawn, but the view stays where the click was.
     assert!(f.niri().focus_highlight.target().is_some());
     assert_eq!(f.niri().output_state[&o].zoom.focal(), start);
+}
+
+#[test]
+fn zoom_follow_never_takes_the_pointer_from_the_mouse() {
+    let mut f = Fixture::new();
+    let (caret, _) = zoomed_with_offscreen_caret(&mut f);
+    let pointer = |f: &mut Fixture| f.niri().seat.get_pointer().unwrap().current_location();
+
+    // The mouse moved last, however long ago: caret reports leave it alone.
+    f.move_mouse(10., 10.);
+    let moved = pointer(&mut f);
+    f.niri_state().do_action(caret.clone(), false);
+    assert_eq!(pointer(&mut f), moved);
+
+    // Holding a modifier, as for zooming with the wheel, isn't typing.
+    f.press_key(evdev::LEFT_META);
+    f.niri_state().do_action(caret.clone(), false);
+    assert_eq!(pointer(&mut f), moved);
+    f.release_key(evdev::LEFT_META);
+
+    // Typing is followed again, until the mouse moves.
+    f.press_key(evdev::Q);
+    f.release_key(evdev::Q);
+    f.niri_state().do_action(caret.clone(), false);
+    assert_ne!(pointer(&mut f), moved);
+    f.move_mouse(-1000., -1000.);
+    let moved = pointer(&mut f);
+    f.niri_state().do_action(caret, false);
+    assert_eq!(pointer(&mut f), moved);
+}
+
+#[test]
+fn zoom_follow_can_be_turned_off() {
+    let pointer = |f: &mut Fixture| f.niri().seat.get_pointer().unwrap().current_location();
+
+    let config = niri_config::Config::parse_mem("zoom { follow false; }").unwrap();
+    let mut f = Fixture::with_config(config);
+    let (caret, start) = zoomed_with_offscreen_caret(&mut f);
+    f.niri_state().do_action(caret, false);
+    assert_eq!(pointer(&mut f), start);
+
+    let mut f = Fixture::new();
+    let (caret, start) = zoomed_with_offscreen_caret(&mut f);
+    f.niri_state().do_action(Action::ToggleZoomFollow, false);
+    f.niri_state().do_action(caret.clone(), false);
+    assert_eq!(pointer(&mut f), start);
+    f.niri_state().do_action(Action::ToggleZoomFollow, false);
+    f.niri_state().do_action(caret, false);
+    assert_ne!(pointer(&mut f), start);
 }
