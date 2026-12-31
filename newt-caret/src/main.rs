@@ -162,9 +162,10 @@ enum Wake {
 struct Outlined {
     item: Option<ObjectRef>,
     window: Option<u64>,
-    /// What was last sent for it: the box, or `None` after clearing, and its units. A dialog that
-    /// grows can leave the box's numbers alone and still change what they mean.
-    sent: Option<(Option<Rect>, Units)>,
+    /// What was last sent for it: the box, or `None` after clearing, its units, and the window's
+    /// size. A dialog that grows can leave the box's numbers alone and still change what they
+    /// mean, and newt-wm and the app don't learn the new size at the same moment.
+    sent: Option<(Option<Rect>, Units, (i32, i32))>,
 }
 
 /// After a focus change, how long until each extra look at the control.
@@ -306,7 +307,22 @@ async fn follow(
     if toolkit == Toolkit::Logical {
         *place = None;
     } else if place.as_ref().is_none_or(|place| place.item != *item) {
-        *place = Some(Place::look_up(conn, item).await?);
+        *place = None;
+        match Place::look_up(conn, item).await {
+            Ok(found) => *place = Some(found),
+            Err(err) => {
+                // Without its units the control can't be placed. Remember it, so the rechecks
+                // try this control again rather than the one before it.
+                if offset.is_none() {
+                    *outlined = Outlined {
+                        item: Some(item.clone()),
+                        window: Some(id),
+                        sent: None,
+                    };
+                }
+                return Err(err);
+            }
+        }
     }
     let units = match place {
         Some(place) => place.units(conn, toolkit).await,
@@ -342,8 +358,9 @@ async fn follow(
         };
         // Looking again found the control where it was: nothing to tell newt-wm about the
         // outline, but the caret is still followed below.
-        let unchanged =
-            recheck && outlined.window == Some(id) && outlined.sent == Some((outline, units));
+        let unchanged = recheck
+            && outlined.window == Some(id)
+            && outlined.sent == Some((outline, units, window_size));
         outlined.item = Some(item.clone());
         outlined.window = Some(id);
         if !unchanged {
@@ -378,7 +395,7 @@ async fn follow(
                 debug(format_args!("window {id}: focused widget not outlined"));
                 send(Action::FocusHighlightClear { id: Some(id) })?;
             }
-            outlined.sent = Some((outline, units));
+            outlined.sent = Some((outline, units, window_size));
         }
     }
     let Some(offset) = caret_offset else {

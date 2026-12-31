@@ -86,6 +86,7 @@ Moving the mouse carries on from there, without a jump.
 The mouse always wins: once you move or click it, nothing pans until you press a key again.
 Apps report carets and focus on their own time (a page finishing loading, a chat scrolling), and that must not take the pointer from your hand.
 Holding a modifier, as for zooming with <kbd>Mod</kbd> and the wheel, doesn't count as a key press.
+Neither does typing with an on-screen keyboard or a tool like `wtype`, so after using the mouse the view follows those only once a key on a real keyboard is pressed.
 
 To turn following off, set `follow false`, or bind `toggle-zoom-follow` to switch it at runtime.
 This is separate from `toggle-focus-highlight`, which only hides the outline (and the panning that comes with it), not caret following:
