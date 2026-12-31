@@ -306,9 +306,12 @@ async fn follow(
     // Which units the app's numbers are in, and what it takes for the size of the whole view.
     if toolkit == Toolkit::Logical {
         *place = None;
-    } else if place.as_ref().is_none_or(|place| place.item != *item) {
+    } else if place
+        .as_ref()
+        .is_none_or(|place| place.item != *item || place.on != id)
+    {
         *place = None;
-        match Place::look_up(conn, item).await {
+        match Place::look_up(conn, item, id).await {
             Ok(found) => *place = Some(found),
             Err(err) => {
                 // Without its units the control can't be placed. Remember it, so the rechecks
@@ -481,6 +484,9 @@ impl Toolkit {
 /// Where a control sits in its app: what its coordinates have to be compared with.
 struct Place {
     item: ObjectRef,
+    /// The newt-wm window it was in. A control can move to another one, as when a browser tab is
+    /// dragged out.
+    on: u64,
     /// The app's object for the whole window.
     window: Option<ObjectRef>,
     /// The outermost web page the control is in, if any.
@@ -498,12 +504,13 @@ struct Units {
 
 impl Place {
     /// Climbs from `item` to its window. Web pages nest deep, so callers keep the result.
-    async fn look_up(conn: &zbus::Connection, item: &ObjectRef) -> anyhow::Result<Self> {
+    async fn look_up(conn: &zbus::Connection, item: &ObjectRef, on: u64) -> anyhow::Result<Self> {
         // Deeper than any sane page; only there so a broken app can't loop this forever.
         const MAX_DEPTH: usize = 200;
 
         let mut place = Self {
             item: item.clone(),
+            on,
             window: None,
             page: None,
         };
